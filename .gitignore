@@ -1,0 +1,33 @@
+# ---------- Terraform ----------
+# Downloaded providers and modules (re-created by `terraform init`)
+**/.terraform/*
+# State files can contain secrets in plain text; they live in the S3 backend
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+crash.log
+crash.*.log
+# Saved plans can contain secrets too
+*.tfplan
+tfplan
+# Real variable values (webhook, email, IP). Only *.example files are committed
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+# Backend config holds the state bucket name (contains the AWS account ID)
+backend.hcl
+
+# ---------- Secrets / local ----------
+.env
+.env.*
+*.pem
+*.key
+kubeconfig*
+
+# ---------- Load test raw output (summaries are committed) ----------
+load-test/results/*.raw.*
+
+# ---------- Private / OS files ----------
+# The assignment PDF is the company's internal document
+*.pdf
+.DS_Store
