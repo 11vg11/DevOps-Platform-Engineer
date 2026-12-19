@@ -1,16 +1,10 @@
-# load-test: k6
-
-Covers assignment task **6**. Two scenarios answer two different questions:
-
-| Script | Model | Question |
-| --- | --- | --- |
-| `scripts/ramping-vus.js` | Closed: N virtual users | How many concurrent users before latency or errors degrade? |
-| `scripts/arrival-rate.js` | Open: fixed requests per second | What RPS can it sustain, and where is the knee? |
+# load-test: task 6
 
 ```text
 load-test/
-+-- scripts/      k6 scripts
-+-- results/      summary.json + HTML report per run (raw output is git-ignored)
++-- k6/
+    +-- smoke.js        1 virtual user, 30 s: is it up?
+    +-- stepped.js      10 -> 400 virtual users: where does performance degrade?
 ```
 
-Analysis: [`../docs/load-test-report.md`](../docs).
+Results and analysis: [`../docs/load-test-results.md`](../docs).

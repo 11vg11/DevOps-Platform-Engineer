@@ -2,7 +2,6 @@
 
 | Path | Contains |
 | --- | --- |
-| [`decisions/`](decisions) | Architecture Decision Records: one numbered file per important decision |
-| [`runbooks/`](runbooks) | What to do when an alert fires: one page per alert |
-| [`screenshots/`](screenshots) | Proof that each part works |
-| `load-test-report.md` | Load test method, results, degradation point, improvements (after the test) |
+| `architecture.png` | Architecture diagram used in the main README |
+| `load-test-results.md` | Load test results, breaking point, observations |
+| [`screenshots/`](screenshots) | Proof: nodes as SPOT, dashboard, Slack alerts, health check, k6 summary |

@@ -183,27 +183,28 @@ There are two independent alerting paths:
 
 ## 5. Terraform structure & deploy order
 
-The code is split into **four Terraform roots**, by lifetime and ownership. The Helm and Kubernetes
-providers need a cluster that already exists, so creating the cluster and deploying into it in one
-root would make `plan` and `destroy` fragile.
+Three layers, each with **its own Terraform state**, applied in order and destroyed in reverse.
+The Helm and Kubernetes providers need a cluster that already exists, so creating the cluster and
+deploying into it from one state would make `plan` and `destroy` fragile. Destroying the app first
+also lets the Load Balancer Controller remove the ALB before the controller itself goes away.
 
 ```mermaid
 flowchart LR
-    b["<b>infra/terraform/bootstrap</b><br/>S3 state · Route 53 zone · budget<br/><i>once, long-lived</i>"]
-    c["<b>infra/terraform/cluster</b><br/>VPC · EKS · 2 × Spot · Pod Identity · ACM"]
-    p["<b>platform/terraform</b><br/>LB Controller · ExternalDNS<br/>Prometheus · Grafana · Loki · Alloy · Slack"]
-    a["<b>app/terraform</b><br/>podinfo · dashboard · alerts<br/>Route 53 health check"]
-    b -->|①| c -->|②| p -->|③| a
+    b["<b>infra/bootstrap</b><br/>S3 state · Route 53 zone · budget<br/><i>once, long-lived</i>"]
+    i["<b>infra/envs/dev</b><br/>network · EKS + 2 Spot nodes · ACM"]
+    p["<b>platform/envs/dev</b><br/>LB Controller · ExternalDNS<br/>Prometheus · Grafana · Loki · Alloy · Slack alerts"]
+    a["<b>apps/app-api/terraform</b><br/>podinfo · Route 53 health check"]
+    b -->|0| i -->|1| p -->|2| a
 ```
 
-| Root | Owns | Reads | Assignment task |
+| Layer | Root you apply | State key | Assignment task |
 | --- | --- | --- | --- |
-| `infra/terraform/bootstrap` | State bucket, hosted zone, budget | — | foundation |
-| `infra/terraform/cluster` | VPC, EKS module, Spot node group, IAM, ACM | bootstrap (zone) | 1, 5 |
-| `platform/terraform` | Shared in-cluster services via `helm_release` | cluster outputs | 3, 4, 5 |
-| `app/terraform` | podinfo via `helm_release`, its dashboard, alert rules, health check | cluster outputs | 2, 3, 4, 5 |
+| Bootstrap | `infra/bootstrap` | `bootstrap.tfstate` | foundation |
+| 1 · Infra | `infra/envs/dev` | `infra/dev.tfstate` | 1, 5 |
+| 2 · Platform | `platform/envs/dev` | `platform/dev.tfstate` | 3, 4, 5 |
+| 3 · App | `apps/app-api/terraform` | `apps/app-api/dev.tfstate` | 2, 5 |
 
-**Apply:** ① → ② → ③ → ④ · **Destroy:** the reverse (app first, so the controller removes the ALB).
+Layers 2 and 3 read layer 1's outputs (cluster name, VPC, certificate) with `terraform_remote_state`.
 
 ---
 
@@ -211,34 +212,42 @@ flowchart LR
 
 ```text
 .
-+-- README.md                     This page: overview, architecture, how to deploy and destroy
-+-- Makefile                      One command per step (make help)
++-- README.md
++-- Makefile                      make infra | platform | app | destroy-all
 +-- backend.hcl.example           Shared S3 backend settings (backend.hcl is git-ignored)
-+-- .pre-commit-config.yaml       Local checks: gitleaks, terraform fmt/validate, tflint, yaml
-+-- .tflint.hcl                   tflint rulesets (terraform + aws)
-+-- .github/workflows/            CI: the same checks on every push and pull request
-|
-+-- infra/                        AWS foundation and the EKS cluster           -> infra/README.md
-|   +-- terraform/bootstrap/      state bucket, hosted zone, budget
-|   +-- terraform/cluster/        VPC, EKS, Spot nodes, Pod Identity, ACM
-|
-+-- platform/                     Shared in-cluster services                   -> platform/README.md
-|   +-- terraform/                helm_release for every component
-|   +-- addons/<chart>/           OUR values for each upstream chart
-|   +-- alerting/                 Grafana contact point (Slack) and notification policy
-|
-+-- app/                          The application and how it is operated      -> app/README.md
-|   +-- terraform/                helm_release podinfo, dashboard, alerts, health check
-|   +-- helm/values.yaml          our values for the podinfo chart
-|   +-- observability/            dashboard JSON, alert rules
-|
-+-- load-test/                    k6 scenarios and results                     -> load-test/README.md
++-- .pre-commit-config.yaml       gitleaks, terraform fmt/validate, tflint, yaml checks
++-- .tflint.hcl
++-- .gitignore
 +-- docs/
-    +-- decisions/                Architecture Decision Records (ADRs)
-    +-- runbooks/                 one page per alert
-    +-- screenshots/              proof that each part works
-    +-- load-test-report.md       load test analysis
+|   +-- architecture.png
+|   +-- load-test-results.md
+|   +-- screenshots/
++-- infra/                        Layer 1: AWS foundation
+|   +-- bootstrap/                S3 state bucket, hosted zone, budget (run once, local state first)
+|   +-- modules/
+|   |   +-- network/              wraps terraform-aws-modules/vpc
+|   |   +-- eks/                  wraps terraform-aws-modules/eks + Spot node group
+|   |   +-- dns/                  ACM certificate + validation
+|   +-- envs/dev/                 backend, versions, providers, main (calls the modules), outputs
++-- platform/                     Layer 2: cluster add-ons
+|   +-- modules/
+|   |   +-- aws-lb-controller/    Pod Identity role + helm_release
+|   |   +-- external-dns/         Pod Identity role + helm_release
+|   |   +-- monitoring/           kube-prometheus-stack, loki, alloy, dashboard
+|   |   +-- alerting/             namespace + Slack webhook Secret
+|   +-- values/                   Helm values: kube-prometheus-stack, grafana-alerting, loki, alloy
+|   +-- dashboards/app-api.json
+|   +-- envs/dev/
++-- apps/
+|   +-- app-api/                  Layer 3: the application
+|       +-- terraform/            helm_release podinfo + Route 53 health check
+|       +-- values/dev.yaml
++-- load-test/
+    +-- k6/                       smoke.js, stepped.js
 ```
+
+Each module folder holds `main.tf`, `variables.tf` and `outputs.tf`. Modules stay thin: they wrap the
+public modules and charts and expose only the inputs we use.
 
 ---
 

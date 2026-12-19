@@ -1,48 +1,32 @@
-# platform: shared in-cluster services
+# platform: layer 2, cluster add-ons
 
-What every application on the cluster relies on, deployed by Terraform with `helm_release`:
-traffic in (AWS Load Balancer Controller, ExternalDNS), metrics (Prometheus, Grafana),
-logs (Loki, Alloy) and the alert delivery channel (Grafana → Slack).
-Needs [`infra/terraform/cluster`](../infra/terraform/cluster) to be applied first.
-
-Covers assignment tasks **3 (monitoring & logging)**, **4 (alert delivery to Slack)** and the
-ingress part of **5 (AWS Load Balancer Controller)**.
-
-## Status
-
-| Part | Implemented | Verified |
-| --- | --- | --- |
-| AWS Load Balancer Controller | ⏳ | — |
-| ExternalDNS | ⏳ | — |
-| kube-prometheus-stack (Prometheus + Grafana) | ⏳ | — |
-| Loki + Alloy | ⏳ | — |
-| Slack contact point + notification policy | ⏳ | — |
-
-## Layout
+Everything the app relies on inside the cluster, installed with `helm_release`. Covers assignment
+tasks **3** (monitoring and logging), **4** (alerts to Slack) and the ingress part of **5**.
 
 ```text
 platform/
-+-- terraform/                    Terraform root
-|   +-- terraform.tf              Required versions (aws, helm, kubernetes)
-|   +-- backend.tf                S3 backend
-|   +-- providers.tf              aws, helm, kubernetes (exec auth to EKS)
-|   +-- data.tf                   Reads infra/cluster outputs (terraform_remote_state)
-|   +-- ingress.tf                helm_release: aws-load-balancer-controller, external-dns
-|   +-- monitoring.tf             helm_release: kube-prometheus-stack
-|   +-- logging.tf                helm_release: loki, alloy
-|   +-- alerting.tf               Slack webhook Secret + Grafana contact point / policy
-|   +-- variables.tf              Inputs (chart versions, Slack webhook: sensitive)
-|   +-- outputs.tf                Grafana access info
-|   +-- terraform.tfvars.example  Example inputs
-+-- addons/                       Upstream charts: OUR values only (one folder per chart)
-|   +-- aws-load-balancer-controller/values.yaml
-|   +-- external-dns/values.yaml
-|   +-- kube-prometheus-stack/values.yaml
-|   +-- loki/values.yaml
-|   +-- alloy/values.yaml
-+-- alerting/                     Grafana provisioning shared by all apps
-    +-- contact-points.yaml       Slack (webhook read from an env var, never in Git)
-    +-- policies.yaml             Routing, grouping, repeat interval
++-- modules/
+|   +-- aws-lb-controller/  Pod Identity role + helm_release: Ingress -> ALB
+|   +-- external-dns/       Pod Identity role + helm_release: Route 53 record for the Ingress host
+|   +-- monitoring/         helm_release kube-prometheus-stack, loki, alloy + dashboard ConfigMap
+|   +-- alerting/           monitoring namespace + Slack webhook Secret
++-- values/                 Helm values (our settings only; charts are upstream and pinned)
+|   +-- kube-prometheus-stack.yaml
+|   +-- grafana-alerting.yaml   Slack contact point, policy, CPU and memory alert rules
+|   +-- loki.yaml
+|   +-- alloy.yaml
++-- dashboards/
+|   +-- app-api.json        Grafana dashboard, provisioned by Terraform
++-- envs/
+    +-- dev/                The root you apply. Reads infra outputs from remote state
+                            state key: platform/dev.tfstate
 ```
 
-Rule of thumb: the platform provides the *tools*; each app brings its own dashboards and alert rules.
+| Component | Status |
+| --- | --- |
+| AWS Load Balancer Controller | ⏳ |
+| ExternalDNS | ⏳ |
+| Prometheus + Grafana | ⏳ |
+| Loki + Alloy | ⏳ |
+| Dashboard | ⏳ |
+| Alerts to Slack | ⏳ |

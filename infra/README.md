@@ -1,48 +1,24 @@
-# infra: AWS foundation and the EKS cluster
+# infra: layer 1, AWS foundation
 
-Everything outside Kubernetes. Two Terraform roots with different lifetimes:
-
-| Root | Creates | Lifetime |
-| --- | --- | --- |
-| [`terraform/bootstrap`](terraform/bootstrap) | S3 state bucket, Route 53 hosted zone, monthly budget | Created once; destroyed only when the project ends |
-| [`terraform/cluster`](terraform/cluster) | VPC, EKS (Terraform EKS module), 2 × Spot nodes, Pod Identity roles, ACM certificate | Rebuilt on demand; destroyed when not in use |
-
-Covers assignment task **1 (EKS infrastructure)** and the AWS side of task **5 (public access)**.
-
-## Status
-
-| Component | Implemented | Verified |
-| --- | --- | --- |
-| Remote state (S3, versioned, encrypted, native locking) | 🔨 | — |
-| Route 53 hosted zone + GoDaddy delegation | ⏳ | — |
-| Budget alert | ⏳ | — |
-| VPC: 2 AZs, private + public subnets, 1 NAT | ⏳ | — |
-| EKS + managed node group, 2 × Spot | ⏳ | — |
-| Pod Identity: LB Controller, ExternalDNS | ⏳ | — |
-| ACM certificate (DNS validation) | ⏳ | — |
-
-## Layout
+Network, EKS cluster on 2 Spot nodes, TLS certificate. Covers assignment task **1** and the AWS side of task **5**.
 
 ```text
-infra/terraform/
-+-- bootstrap/
-|   +-- terraform.tf              Required Terraform and provider versions
-|   +-- providers.tf              AWS connection and default tags
-|   +-- state.tf                  S3 bucket for remote state (versioning, encryption, private)
-|   +-- dns.tf                    Route 53 hosted zone (its nameservers go to GoDaddy)
-|   +-- budget.tf                 Monthly cost budget with email alerts
-|   +-- variables.tf              Inputs
-|   +-- outputs.tf                Bucket name, zone ID, nameservers
-|   +-- terraform.tfvars.example  Example inputs (terraform.tfvars is git-ignored)
-+-- cluster/
-    +-- terraform.tf              Required versions
-    +-- backend.tf                S3 backend (bucket from ../../../backend.hcl)
-    +-- providers.tf              AWS connection and default tags
-    +-- vpc.tf                    terraform-aws-modules/vpc
-    +-- eks.tf                    terraform-aws-modules/eks: cluster, addons, Spot node group
-    +-- iam.tf                    Pod Identity roles for in-cluster controllers
-    +-- acm.tf                    TLS certificate + validation records
-    +-- variables.tf              Inputs
-    +-- outputs.tf                Values read by platform/ and app/
-    +-- terraform.tfvars.example  Example inputs
+infra/
++-- bootstrap/          Run once (local state first): S3 state bucket, Route 53 hosted zone, budget
++-- modules/            Thin wrappers around the public modules: only the inputs we use
+|   +-- network/        terraform-aws-modules/vpc: 2 AZs, private + public subnets, 1 NAT
+|   +-- eks/            terraform-aws-modules/eks: cluster, addons, Spot node group (2 nodes)
+|   +-- dns/            ACM certificate + DNS validation records
++-- envs/
+    +-- dev/            The root you apply: backend, providers, calls network -> eks -> dns
+                        state key: infra/dev.tfstate
 ```
+
+Each module folder holds `main.tf`, `variables.tf` and `outputs.tf`.
+
+| Component | Status |
+| --- | --- |
+| Bootstrap: state bucket, hosted zone, budget | 🔨 in progress |
+| Network | ⏳ |
+| EKS + 2 × Spot | ⏳ |
+| ACM certificate | ⏳ |
