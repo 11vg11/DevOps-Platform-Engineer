@@ -1,0 +1,22 @@
+# Values for external-dns (templated by Terraform).
+provider:
+  name: aws
+
+env:
+  - name: AWS_DEFAULT_REGION
+    value: ${region}
+
+sources: [ingress]        # watch Ingress objects only
+domainFilters: ["${domain}"] # never touch other domains
+policy: sync              # create AND delete records (cleanup on destroy)
+registry: txt
+txtOwnerId: ${owner_id}   # TXT records mark which records this cluster owns
+interval: 1m
+
+serviceAccount:
+  create: true
+  name: ${service_account} # must match the Pod Identity association
+
+resources:
+  requests: { cpu: 10m, memory: 32Mi }
+  limits: { memory: 64Mi }
