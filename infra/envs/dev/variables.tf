@@ -19,3 +19,20 @@ variable "vpc_cidr" {
   type        = string
   default     = "10.0.0.0/16"
 }
+
+variable "kubernetes_version" {
+  description = "EKS Kubernetes version (newest in standard support: aws eks describe-cluster-versions)."
+  type        = string
+  default     = "1.37"
+}
+
+variable "admin_cidrs" {
+  description = "Your public IP as x.x.x.x/32: the only place the Kubernetes API accepts connections from. Set it in terraform.tfvars."
+  type        = list(string)
+}
+
+variable "domain" {
+  description = "Apex domain (hosted zone created by infra/bootstrap)."
+  type        = string
+  default     = "projectomega.shop"
+}
