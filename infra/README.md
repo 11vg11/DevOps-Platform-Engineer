@@ -19,6 +19,6 @@ Each module folder holds `main.tf`, `variables.tf` and `outputs.tf`.
 | Component | Status |
 | --- | --- |
 | Bootstrap: state bucket, hosted zone, budget | 🔨 in progress |
-| Network | ⏳ |
+| Network | ✅ module written (not applied yet) |
 | EKS + 2 × Spot | ⏳ |
 | ACM certificate | ⏳ |
