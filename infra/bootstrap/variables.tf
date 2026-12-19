@@ -1,0 +1,26 @@
+# ------------------------------------------------------------------
+# variables.tf: the inputs of this stack.
+# Real values go in terraform.tfvars (git-ignored); see terraform.tfvars.example.
+# ------------------------------------------------------------------
+variable "domain" {
+  description = "Apex domain whose DNS is served by Route 53 (registered at GoDaddy)."
+  type        = string
+  default     = "projectomega.shop"
+}
+
+variable "budget_limit_usd" {
+  description = "Monthly cost budget for the AWS account, in USD."
+  type        = number
+  default     = 20
+}
+
+variable "budget_email" {
+  description = "Email address that receives the budget alert. Set it in terraform.tfvars (git-ignored)."
+  type        = string
+  sensitive   = true # hidden in plan/apply output
+
+  validation {
+    condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.budget_email))
+    error_message = "budget_email must be a valid email address."
+  }
+}
