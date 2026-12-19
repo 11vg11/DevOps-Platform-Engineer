@@ -183,110 +183,61 @@ There are two independent alerting paths:
 
 ## 5. Terraform structure & deploy order
 
-The infrastructure is split into **separate Terraform root stacks**. The Kubernetes/Helm providers need a cluster that already exists. If you put them in the same stack that creates the cluster, `plan`/`destroy` becomes fragile.
+The code is split into **four Terraform roots**, by lifetime and ownership. The Helm and Kubernetes
+providers need a cluster that already exists, so creating the cluster and deploying into it in one
+root would make `plan` and `destroy` fragile.
 
 ```mermaid
-flowchart TB
-    b["<b>terraform/bootstrap</b><br/>S3 bucket for remote state<br/>Route 53 hosted zone projectomega.shop<br/>(run once, long-lived)"]
-    i["<b>terraform/01-infra</b><br/>VPC · EKS · Spot node group<br/>IAM roles (IRSA) · ACM · Route 53 zone/records<br/>Route 53 health check · CloudWatch alarm"]
-    p["<b>terraform/02-platform</b><br/>helm_release ×N:<br/>aws-load-balancer-controller<br/>kube-prometheus-stack · loki · alloy<br/>podinfo (+ Ingress)<br/>Grafana dashboards & alert rules"]
-
-    b -->|"① apply"| i -->|"② apply (reads 01-infra outputs<br/>via terraform_remote_state)"| p
-    p -.->|"destroy ①"| i -.->|"destroy ②"| b
-
-    style b fill:#eef,stroke:#88a
-    style i fill:#efe,stroke:#8a8
-    style p fill:#fee,stroke:#a88
+flowchart LR
+    b["<b>infra/terraform/bootstrap</b><br/>S3 state · Route 53 zone · budget<br/><i>once, long-lived</i>"]
+    c["<b>infra/terraform/cluster</b><br/>VPC · EKS · 2 × Spot · Pod Identity · ACM"]
+    p["<b>platform/terraform</b><br/>LB Controller · ExternalDNS<br/>Prometheus · Grafana · Loki · Alloy · Slack"]
+    a["<b>app/terraform</b><br/>podinfo · dashboard · alerts<br/>Route 53 health check"]
+    b -->|①| c -->|②| p -->|③| a
 ```
 
-| Stack | Creates | Main modules / resources |
-|---|---|---|
-| `bootstrap` | State bucket + DNS zone | `aws_s3_bucket` (versioning, encryption, public access block), `aws_route53_zone` |
-| `01-infra` | Network + cluster + DNS | `terraform-aws-modules/vpc/aws`, `terraform-aws-modules/eks/aws`, `iam-role-for-service-accounts-eks`, `aws_acm_certificate`, `aws_route53_record`, `aws_route53_health_check` |
-| `02-platform` | Everything inside Kubernetes | `helm_release` (LBC, kube-prometheus-stack, loki, alloy, podinfo), `kubernetes_secret`, `kubernetes_config_map` (dashboards) |
+| Root | Owns | Reads | Assignment task |
+| --- | --- | --- | --- |
+| `infra/terraform/bootstrap` | State bucket, hosted zone, budget | — | foundation |
+| `infra/terraform/cluster` | VPC, EKS module, Spot node group, IAM, ACM | bootstrap (zone) | 1, 5 |
+| `platform/terraform` | Shared in-cluster services via `helm_release` | cluster outputs | 3, 4, 5 |
+| `app/terraform` | podinfo via `helm_release`, its dashboard, alert rules, health check | cluster outputs | 2, 3, 4, 5 |
+
+**Apply:** ① → ② → ③ → ④ · **Destroy:** the reverse (app first, so the controller removes the ALB).
 
 ---
 
 ## 6. Repository layout
 
-```
+```text
 .
-├── README.md                     ← you are here
-├── ROADMAP.md                    ← day-by-day plan
-├── .gitignore                    ← *.tfstate, *.tfvars, .terraform/, .env
-├── .pre-commit-config.yaml       ← terraform fmt/validate, tflint, gitleaks
-│
-├── terraform/
-│   ├── bootstrap/                ← S3 state bucket + Route 53 hosted zone
-│   │   ├── main.tf
-│   │   └── outputs.tf
-│   ├── 01-infra/                 ← VPC, EKS, IAM, ACM, Route 53, health check
-│   │   ├── backend.tf
-│   │   ├── providers.tf
-│   │   ├── vpc.tf
-│   │   ├── eks.tf
-│   │   ├── iam.tf
-│   │   ├── dns.tf
-│   │   ├── healthcheck.tf
-│   │   ├── variables.tf
-│   │   ├── outputs.tf
-│   │   └── terraform.tfvars.example
-│   └── 02-platform/              ← everything deployed with helm_release
-│       ├── backend.tf
-│       ├── providers.tf          ← helm + kubernetes providers (exec auth)
-│       ├── lb-controller.tf
-│       ├── monitoring.tf
-│       ├── logging.tf
-│       ├── app.tf
-│       ├── alerting.tf
-│       ├── variables.tf
-│       └── terraform.tfvars.example
-│
-├── helm-values/                  ← one values file per chart
-│   ├── aws-load-balancer-controller.yaml
-│   ├── kube-prometheus-stack.yaml
-│   ├── loki.yaml
-│   ├── alloy.yaml
-│   └── podinfo.yaml
-│
-├── dashboards/
-│   └── podinfo-overview.json     ← Grafana dashboard (provisioned)
-├── alerting/
-│   ├── rules.yaml                ← High CPU / High Memory
-│   └── contact-points.yaml       ← Slack (webhook from env var)
-│
-├── load-test/
-│   ├── k6-script.js
-│   └── results/
-│
-└── docs/
-    ├── load-test-report.md
-    └── screenshots/
-```
-
-```mermaid
-mindmap
-  root((Repository))
-    terraform
-      bootstrap
-        S3 state
-      01-infra
-        VPC
-        EKS + Spot nodes
-        IAM / IRSA
-        ACM + Route 53
-        Health check
-      02-platform
-        LB Controller
-        Monitoring
-        Logging
-        App
-        Alerting
-    helm-values
-    dashboards
-    alerting
-    load-test
-    docs
++-- README.md                     This page: overview, architecture, how to deploy and destroy
++-- Makefile                      One command per step (make help)
++-- backend.hcl.example           Shared S3 backend settings (backend.hcl is git-ignored)
++-- .pre-commit-config.yaml       Local checks: gitleaks, terraform fmt/validate, tflint, yaml
++-- .tflint.hcl                   tflint rulesets (terraform + aws)
++-- .github/workflows/            CI: the same checks on every push and pull request
+|
++-- infra/                        AWS foundation and the EKS cluster           -> infra/README.md
+|   +-- terraform/bootstrap/      state bucket, hosted zone, budget
+|   +-- terraform/cluster/        VPC, EKS, Spot nodes, Pod Identity, ACM
+|
++-- platform/                     Shared in-cluster services                   -> platform/README.md
+|   +-- terraform/                helm_release for every component
+|   +-- addons/<chart>/           OUR values for each upstream chart
+|   +-- alerting/                 Grafana contact point (Slack) and notification policy
+|
++-- app/                          The application and how it is operated      -> app/README.md
+|   +-- terraform/                helm_release podinfo, dashboard, alerts, health check
+|   +-- helm/values.yaml          our values for the podinfo chart
+|   +-- observability/            dashboard JSON, alert rules
+|
++-- load-test/                    k6 scenarios and results                     -> load-test/README.md
++-- docs/
+    +-- decisions/                Architecture Decision Records (ADRs)
+    +-- runbooks/                 one page per alert
+    +-- screenshots/              proof that each part works
+    +-- load-test-report.md       load test analysis
 ```
 
 ---
