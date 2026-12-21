@@ -1,0 +1,136 @@
+# Security checks: leaks, misconfigurations, vulnerable images, unsafe CI.
+# Runs on every PR, every push to main, and weekly (new CVEs appear even
+# when the code does not change). Nothing here touches AWS.
+#
+# Every tool is pinned to a version AND an immutable digest/commit SHA, so a
+# hijacked tag upstream cannot run new code in this pipeline.
+name: security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+
+permissions: {} # nothing by default; each job asks only for what it needs
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  ZIZMOR_IMAGE: ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
+
+jobs:
+  # 1. Leaked secrets anywhere in git history: keys, tokens, webhooks, passwords.
+  secrets:
+    name: Secret scan (gitleaks, full history)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0 # every commit, not only the last one
+          persist-credentials: false
+      - name: gitleaks
+        run: docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" git /repo --redact --verbose
+
+  # 2. Files that must never be committed, even if gitleaks has no rule for them.
+  forbidden-files:
+    name: Forbidden files (state, tfvars, .env, keys, kubeconfig)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tracked now or ever in history
+        run: |
+          pattern='(\.tfstate(\.backup)?|\.tfvars|\.tfplan|(^|/)\.env|(^|/)backend\.hcl|\.pem|\.key|\.p12|\.pfx|kubeconfig[^/]*|id_(rsa|ed25519|ecdsa))$'
+          allowed='\.example$'
+          found=$(git log --all --pretty=format: --name-only | sort -u | grep -E "$pattern" | grep -vE "$allowed" || true)
+          if [ -n "$found" ]; then
+            echo "::error::Sensitive file types found in git history:"; echo "$found"; exit 1
+          fi
+          echo "No state, tfvars, .env, backend config, keys or kubeconfig in any commit."
+      - name: AWS account IDs and ARNs with real account numbers
+        run: |
+          # A 12-digit account ID inside an ARN or a typical account field.
+          hits=$(git grep -nE '(arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:|account[_-]?id["'"'"' ]*[:=]["'"'"' ]*[0-9]{12})' -- . ':!*.md' || true)
+          if [ -n "$hits" ]; then echo "::error::Hard-coded AWS account ID:"; echo "$hits"; exit 1; fi
+          echo "No hard-coded AWS account IDs."
+
+  # 3. Infrastructure misconfigurations (Terraform) and secrets in the working tree.
+  #    Fails on HIGH/CRITICAL. Accepted risks are listed, with reasons, in .trivyignore.yaml.
+  iac:
+    name: IaC misconfigurations (Trivy)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload results to the Security tab
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Report (all severities, for the Security tab)
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo "$TRIVY_IMAGE" fs . \
+            --scanners misconfig,secret --ignorefile .trivyignore.yaml \
+            --format sarif --output trivy-iac.sarif --exit-code 0
+      - name: Upload to GitHub code scanning
+        if: always() && hashFiles('trivy-iac.sarif') != ''
+        uses: github/codeql-action/upload-sarif@faf3e3d1797bc5b1e86869552ce4a683cbc8d678 # v4.39.7
+        with:
+          sarif_file: trivy-iac.sarif
+          category: trivy-iac
+      - name: Gate (HIGH and CRITICAL fail the build)
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo "$TRIVY_IMAGE" fs . \
+            --scanners misconfig,secret --ignorefile .trivyignore.yaml \
+            --severity HIGH,CRITICAL --exit-code 1
+
+  # 4. Known CVEs in the container image the app actually runs.
+  image:
+    name: Image vulnerabilities (Trivy)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Find the image of the pinned podinfo chart
+        id: img
+        run: |
+          # Chart version and image tag are the same for podinfo.
+          v=$(grep -A3 'variable "chart_version"' apps/app-api/terraform/variables.tf | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          echo "ref=ghcr.io/stefanprodan/podinfo:$v" >> "$GITHUB_OUTPUT"
+      - name: All HIGH and CRITICAL CVEs (report)
+        env:
+          IMG: ${{ steps.img.outputs.ref }}
+        run: docker run --rm "$TRIVY_IMAGE" image "$IMG" --severity HIGH,CRITICAL --exit-code 0
+      - name: Gate (CRITICAL with a fix available fails the build)
+        env:
+          IMG: ${{ steps.img.outputs.ref }}
+        run: docker run --rm "$TRIVY_IMAGE" image "$IMG" --severity CRITICAL --ignore-unfixed --exit-code 1
+
+  # 5. The pipeline itself: script injection, over-broad permissions,
+  #    leaked tokens, unpinned actions.
+  workflows:
+    name: Workflow security (zizmor)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: zizmor
+        run: docker run --rm -v "$PWD:/repo" "$ZIZMOR_IMAGE" --offline /repo/.github/workflows

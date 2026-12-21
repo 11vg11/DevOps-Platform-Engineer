@@ -1,0 +1,4 @@
+# Accepted Trivy findings. Each entry needs a reason; nothing is ignored silently.
+# Docs: https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml
+misconfigurations: []
+secrets: []

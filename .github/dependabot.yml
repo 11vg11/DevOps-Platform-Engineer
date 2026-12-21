@@ -1,0 +1,23 @@
+# Weekly PRs when a pinned dependency has a new version, so security
+# fixes in actions and Terraform providers are not missed.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: terraform
+    directories:
+      - /infra/bootstrap
+      - /infra/envs/dev
+      - /platform/envs/dev
+      - /apps/app-api/terraform
+    schedule:
+      interval: weekly
+    groups:
+      terraform:
+        patterns: ["*"]
