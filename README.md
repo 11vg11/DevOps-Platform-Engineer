@@ -104,7 +104,8 @@ flowchart LR
 ```text
 .
 +-- infra/
-|   +-- bootstrap/          Layer 0, once: S3 state bucket, Route 53 zone, $20 budget alert
+|   +-- bootstrap/          Layer 0, once: S3 state bucket, Route 53 zone, $20 budget alert,
+|                           read-only GitHub OIDC role for CI plans
 |   +-- modules/            network (VPC), eks (cluster + Spot node group), dns (ACM)
 |   +-- envs/dev/           Layer 1 root: calls network -> eks, and dns
 +-- platform/
@@ -118,6 +119,7 @@ flowchart LR
 +-- load-test/              k6 script, runner, results and RESULTS.md
 +-- docs/screenshots/       Evidence: dashboard, logs, alerts, command outputs
 +-- .github/workflows/      ci.yml: fmt, validate, tflint · security.yml: leak and vulnerability scans
+|                           terraform-plan.yml: plan on PRs through OIDC
 +-- .pre-commit-config.yaml The same checks before every commit
 ```
 
@@ -409,6 +411,18 @@ path, 60 s at each concurrency level.
 - **Supply chain:** every action pinned to a commit SHA and every scanner image to a digest, so a
   hijacked tag upstream cannot run code here. Jobs get no permissions by default and checkouts do
   not keep the token. Dependabot proposes weekly updates for actions and Terraform providers.
+- **No AWS keys in GitHub.** The [`terraform-plan`](.github/workflows/terraform-plan.yml) workflow
+  gets 1-hour credentials through **OIDC**: GitHub signs a token for the run, AWS checks it and
+  hands out a role defined in [`github-oidc.tf`](infra/bootstrap/github-oidc.tf). The role:
+  - may be used only by pull requests of this repo and pushes to `main` (exact `sub` match);
+  - is **read-only** (`ReadOnlyAccess`), so it plans and never applies, and cannot even take the
+    state lock (plans use `-lock=false`);
+  - may read only the bootstrap and infra states: an explicit Deny blocks the platform and app
+    states (they hold the Slack webhook and Grafana password), Secrets Manager, KMS decrypt and the
+    account's SSM parameters. Verified with the IAM policy simulator.
+
+  Logs of a public repo are public, so the workflow shows only *which* resources would change,
+  never their values.
 - **Accepted risks** are listed with reasons in [`.trivyignore.yaml`](.trivyignore.yaml): the
   public EKS endpoint (restricted to the admin IP), node outbound traffic through the NAT, and the
   state bucket encrypted with AWS-managed keys instead of a customer-managed KMS key.
@@ -475,7 +489,7 @@ terraform -chdir=infra/envs/dev destroy           # EKS, nodes, NAT, VPC, certif
 | Single NAT gateway | One per AZ for HA |
 | CPU limit makes the app throttle early (load test) | Tune requests/limits from the measured profile |
 | Alerts cover CPU and memory only | Latency SLO alert, a health-check CloudWatch alarm, pod restart alert |
-| `apply` runs from a laptop | GitHub Actions with OIDC: plan on PR, apply on merge |
+| `apply` runs from a laptop (CI only plans, bootstrap and infra) | A second OIDC role, allowed only from `main` behind a GitHub environment with manual approval, for apply; plans for platform and app with a read-only EKS access entry |
 | Helm releases managed by Terraform | GitOps (Argo CD / Flux) for in-cluster apps |
 | Secrets passed through Terraform variables (they end up in state) | External Secrets Operator + AWS Secrets Manager |
 | Grafana login is a single admin account | SSO (GitHub / Google OAuth), viewer roles |

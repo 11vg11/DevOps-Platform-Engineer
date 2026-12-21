@@ -24,3 +24,9 @@ variable "budget_email" {
     error_message = "budget_email must be a valid email address."
   }
 }
+
+variable "github_repo" {
+  description = "GitHub repository (owner/name) allowed to assume the read-only plan role."
+  type        = string
+  default     = "11vg11/DevOps-Platform-Engineer"
+}
