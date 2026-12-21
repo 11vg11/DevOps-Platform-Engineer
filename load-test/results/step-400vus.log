@@ -1,0 +1,68 @@
+time="2026-12-21T18:30:26+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:31+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:33+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:34+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:34+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:34+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:41+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:44+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:44+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:44+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:44+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:47+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:48+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:55+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:55+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:56+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:30:58+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:31:00+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:31:03+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:31:03+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:31:04+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:31:05+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:31:05+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:31:06+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:31:10+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:31:16+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:31:19+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:31:20+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+time="2026-12-21T18:31:26+04:00" level=warning msg="Request Failed" error="Get \"https://app.projectomega.shop/\": request timeout"
+
+
+  █ THRESHOLDS
+
+    http_req_duration
+    ✗ 'p(95)<500' p(95)=1.04s
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.03%
+
+
+  █ TOTAL RESULTS
+
+    checks_total.......: 74946  1076.411006/s
+    checks_succeeded...: 99.96% 74917 out of 74946
+    checks_failed......: 0.03%  29 out of 74946
+
+    ✗ status is 200
+      ↳  99% — ✓ 74917 / ✗ 29
+
+    HTTP
+    http_req_duration..............: avg=314.48ms min=72.95ms med=119.81ms p(90)=733.63ms p(95)=1.04s p(99)=1.96s max=10s
+      { expected_response:true }...: avg=310.81ms min=72.95ms med=119.8ms  p(90)=732.86ms p(95)=1.04s p(99)=1.94s max=9.98s
+    http_req_failed................: 0.03%  29 out of 74946
+    http_reqs......................: 74946  1076.411006/s
+
+    EXECUTION
+    iteration_duration.............: avg=321.7ms  min=73.17ms med=120.06ms p(90)=741.56ms p(95)=1.07s p(99)=2.11s max=10s
+    iterations.....................: 74946  1076.411006/s
+    vus............................: 1      min=1           max=400
+    vus_max........................: 400    min=400         max=400
+
+    NETWORK
+    data_received..................: 44 MB  633 kB/s
+    data_sent......................: 3.6 MB 52 kB/s
+
+
+
+time="2026-12-21T18:31:26+04:00" level=error msg="thresholds on metrics 'http_req_duration' have been crossed"

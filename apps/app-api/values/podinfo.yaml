@@ -1,7 +1,7 @@
 # Values for podinfo (templated by Terraform).
 replicaCount: 2 # one per node: the app survives a Spot interruption
 
-logLevel: info
+logLevel: debug # one JSON line per request, so Grafana shows real traffic in the logs panel
 
 resources:
   requests: { cpu: 100m, memory: 64Mi }

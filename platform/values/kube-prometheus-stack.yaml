@@ -14,6 +14,12 @@ kubeProxy: { enabled: false }
 alertmanager:
   enabled: false
 
+# Built-in Prometheus rules stay as a reference in Grafana's rule list,
+# minus the ones about Alertmanager (it does not exist here).
+defaultRules:
+  rules:
+    alertmanager: false
+
 prometheus:
   prometheusSpec:
     retention: 2d

@@ -1,0 +1,58 @@
+# Evidence after the monitoring + alerting deploy, 2026-12-21T14:53:03Z
+
+$ kubectl get nodes -L eks.amazonaws.com/capacityType,node.kubernetes.io/instance-type
+NAME                                           STATUS   ROLES    AGE   VERSION               CAPACITYTYPE   INSTANCE-TYPE
+ip-10-0-21-162.eu-central-1.compute.internal   Ready    <none>   58m   v1.37.3-eks-609cc31   SPOT           t3.medium
+ip-10-0-51-153.eu-central-1.compute.internal   Ready    <none>   58m   v1.37.3-eks-609cc31   SPOT           t3a.medium
+
+$ kubectl -n app get pods,pdb -o wide
+NAME                                   READY   STATUS    RESTARTS   AGE     IP            NODE                                           NOMINATED NODE   READINESS GATES
+pod/app-api-podinfo-5fdc477568-7sjhw   1/1     Running   0          5m13s   10.0.28.119   ip-10-0-21-162.eu-central-1.compute.internal   <none>           <none>
+pod/app-api-podinfo-5fdc477568-gc742   1/1     Running   0          5m13s   10.0.52.213   ip-10-0-51-153.eu-central-1.compute.internal   <none>           <none>
+
+NAME                                         MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+poddisruptionbudget.policy/app-api-podinfo   N/A             1                 1                     38m
+
+$ kubectl -n monitoring get pods
+NAME                                                        READY   STATUS    RESTARTS   AGE
+alloy-b7774b597-756fj                                       2/2     Running   0          39m
+kube-prometheus-stack-grafana-77dcc4475-7dqns               4/4     Running   0          31m
+kube-prometheus-stack-kube-state-metrics-8548564d86-drvqg   1/1     Running   0          52m
+kube-prometheus-stack-operator-5bbd449f9f-zc9q9             1/1     Running   0          52m
+kube-prometheus-stack-prometheus-node-exporter-k2nrq        1/1     Running   0          52m
+kube-prometheus-stack-prometheus-node-exporter-xd6tj        1/1     Running   0          52m
+loki-0                                                      2/2     Running   0          39m
+prometheus-kube-prometheus-stack-prometheus-0               2/2     Running   0          52m
+
+$ kubectl get ingress -A
+NAMESPACE    NAME                            CLASS   HOSTS                       ADDRESS                                                               PORTS   AGE
+app          app-api-podinfo                 alb     app.projectomega.shop       k8s-eksplatform-0693f8c2a3-539479782.eu-central-1.elb.amazonaws.com   80      38m
+monitoring   kube-prometheus-stack-grafana   alb     grafana.projectomega.shop   k8s-eksplatform-0693f8c2a3-539479782.eu-central-1.elb.amazonaws.com   80      52m
+
+$ curl -s -o /dev/null -w "%{http_code}" https://app.projectomega.shop/healthz
+200
+$ curl -s -o /dev/null -w "%{http_code} %{redirect_url}" https://grafana.projectomega.shop/
+302 https://grafana.projectomega.shop/login
+
+$ aws route53 get-health-check-status (status per checker region)
+us-west-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.179.153.219
+eu-west-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.179.153.219
+ap-southeast-2	Success: HTTP Status Code 200, OK. Resolved IP: 63.179.153.219
+eu-west-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.182.109.250
+ap-northeast-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.179.153.219
+ap-southeast-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.179.153.219
+us-west-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.182.109.250
+us-west-2	Success: HTTP Status Code 200, OK. Resolved IP: 63.179.153.219
+us-east-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.179.153.219
+ap-northeast-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.182.109.250
+ap-southeast-2	Success: HTTP Status Code 200, OK. Resolved IP: 63.182.109.250
+us-east-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.179.153.219
+ap-southeast-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.179.153.219
+us-west-2	Success: HTTP Status Code 200, OK. Resolved IP: 63.182.109.250
+sa-east-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.182.109.250
+sa-east-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.182.109.250
+
+$ Grafana API: alert rules, contact point delivery status
+rule: High CPU usage | for 2m
+rule: High memory usage | for 2m
+contact point: slack-alerts slack | last notify: 2026-12-21T14:51:18 | error: ''

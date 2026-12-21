@@ -209,7 +209,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum(rate(http_requests_total{namespace=\"app\",status=~\"5..\"}[$__rate_interval])) / clamp_min(sum(rate(http_requests_total{namespace=\"app\"}[$__rate_interval])), 1e-9)",
+          "expr": "100 * (sum(rate(http_requests_total{namespace=\"app\",status=~\"5..\"}[$__rate_interval])) or vector(0)) / clamp_min(sum(rate(http_requests_total{namespace=\"app\"}[$__rate_interval])), 1e-9)",
           "instant": false
         }
       ]
@@ -217,8 +217,8 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "p95 latency",
-      "description": "95% of app requests (health checks excluded) finish faster than this.",
+      "title": "p95 server time",
+      "description": "95% of app requests are handled faster than this inside podinfo (queueing under CPU throttling not included).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -464,8 +464,8 @@
     {
       "id": 10,
       "type": "timeseries",
-      "title": "Response time (app routes)",
-      "description": "Latency percentiles from podinfo's own histogram, health checks excluded.",
+      "title": "Server processing time (inside podinfo)",
+      "description": "Time spent inside the request handler, from podinfo's own histogram (health checks excluded). It does NOT include time waiting for CPU when the pod is throttled, or the network: the k6 results show the latency users actually see.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -814,10 +814,10 @@
           "unit": "none",
           "custom": {
             "lineWidth": 2,
-            "fillOpacity": 15,
+            "fillOpacity": 8,
             "showPoints": "never",
             "stacking": {
-              "mode": "normal"
+              "mode": "none"
             }
           }
         },
@@ -875,7 +875,10 @@
       },
       "options": {
         "showTime": true,
-        "wrapLogMessage": true,
+        "wrapLogMessage": false,
+        "prettifyLogMessage": false,
+        "showLabels": false,
+        "showCommonLabels": false,
         "sortOrder": "Descending",
         "enableLogDetails": true,
         "dedupStrategy": "none"
