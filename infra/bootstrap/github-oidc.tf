@@ -40,14 +40,17 @@ data "aws_iam_policy_document" "github_plan_trust" {
     }
 
     # "sub" (subject): WHICH repo and WHICH event the token comes from.
+    # This repo uses GitHub's IMMUTABLE subject: owner and repo carry their
+    # numeric IDs (repo:owner@ID/name@ID:...). IDs are never reused, so a repo
+    # re-created under the same name after a rename or delete cannot match.
     # Exact match (StringEquals, no wildcards): only pull requests in this
     # repo, and pushes to main. Every other repo, branch or fork is refused.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
-        "repo:${var.github_repo}:pull_request",
-        "repo:${var.github_repo}:ref:refs/heads/main",
+        "${var.github_oidc_subject_prefix}:pull_request",
+        "${var.github_oidc_subject_prefix}:ref:refs/heads/main",
       ]
     }
   }
