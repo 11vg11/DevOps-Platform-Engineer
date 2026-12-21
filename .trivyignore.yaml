@@ -25,4 +25,20 @@ misconfigurations:
       public access blocked and TLS-only. A customer-managed KMS key (~$1/month)
       adds key-level access control and audit; planned for production.
 
+  - id: AWS-0038
+    statement: >-
+      EKS control plane logging is on for the security-relevant streams:
+      audit, api and authenticator (module defaults). The two remaining
+      streams, scheduler and controllerManager, are operational debug logs
+      with no security value here; left off to save CloudWatch cost.
+
+  - id: AWS-0089
+    paths:
+      - infra/bootstrap/state.tf
+    statement: >-
+      No S3 server access logging on the state bucket: it would need a
+      second bucket that itself triggers this finding. Only Terraform uses
+      the bucket, versioning keeps every state change, and CloudTrail
+      records management events. Production: CloudTrail S3 data events.
+
 secrets: []

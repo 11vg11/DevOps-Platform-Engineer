@@ -425,11 +425,14 @@ path, 60 s at each concurrency level.
   never their values. Pull requests from forks and from Dependabot receive no repository secrets,
   so the plan is skipped for them; a Dependabot update is planned by the push to `main`.
 - **Accepted risks** are listed with reasons in [`.trivyignore.yaml`](.trivyignore.yaml): the
-  public EKS endpoint (restricted to the admin IP), node outbound traffic through the NAT, and the
-  state bucket encrypted with AWS-managed keys instead of a customer-managed KMS key.
+  public EKS endpoint (restricted to the admin IP), node outbound traffic through the NAT, the
+  state bucket encrypted with AWS-managed keys instead of a customer-managed KMS key, no S3 access
+  logging on that bucket, and the two non-security EKS log streams (scheduler, controllerManager)
+  left off. The security streams (audit, api, authenticator) are on.
 - **Kubernetes API** reachable publicly **only from `admin_cidrs`** (your IP); a validation rule
   refuses `0.0.0.0/0`. Nodes reach it privately.
 - **Network:** nodes and pods in private subnets; only the ALB is public. TLS 1.2+ only.
+  VPC Flow Logs record rejected connections (CloudWatch, 7 days) for investigations.
 - **IAM least privilege:** the LB Controller and ExternalDNS get their own roles through Pod
   Identity, not the node role. ExternalDNS may change **only this hosted zone**.
 - **Access to the cluster** through an EKS access entry for the identity that ran Terraform.
