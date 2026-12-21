@@ -12,3 +12,4 @@ Captured on the live cluster on 21 December 2026.
 | `grafana-logs.jpg` | 3 | Application logs from Loki, one line per request |
 | `alert-high-cpu-history.jpg` | 4 | High CPU usage: Pending → Alerting → Normal |
 | `alert-high-memory-history.jpg` | 4 | High memory usage on both pods: Pending → Alerting → Normal |
+| `slack-alerts.jpg` | 4 | The Slack `#alerts` channel: High memory and High CPU, each FIRING then RESOLVED |
