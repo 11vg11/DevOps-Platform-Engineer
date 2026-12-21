@@ -13,7 +13,7 @@ DevOps / Platform Engineer assignment. Every task is done and was verified on a 
 | 1 | EKS with the Terraform EKS module, 2 Spot nodes, small instance type | ✅ | [nodes](docs/screenshots/deploy-evidence-2026-12-21.txt) |
 | 2 | App deployed by Terraform with `helm_release` | ✅ | [`apps/app-api/terraform/main.tf`](apps/app-api/terraform/main.tf) |
 | 3 | Logs, CPU, memory and more in a Grafana dashboard | ✅ | [dashboard](docs/screenshots/grafana-dashboard-load-test.jpg), [logs](docs/screenshots/grafana-logs.jpg) |
-| 4 | High CPU and high memory alerts to Slack, no secrets in git | ✅ | [CPU alert](docs/screenshots/alert-high-cpu-history.jpg), [memory alert](docs/screenshots/alert-high-memory-history.jpg) |
+| 4 | High CPU and high memory alerts to Slack, no secrets in git | ✅ | [CPU alert](docs/screenshots/alert-high-cpu-history.jpg), [memory alert](docs/screenshots/alert-high-memory-history.jpg), [Slack messages](docs/screenshots/slack-alerts.jpg) |
 | 5 | AWS Load Balancer Controller, public domain, external health check | ✅ | [checks](docs/screenshots/deploy-evidence-2026-12-21.txt), [failover tests](docs/screenshots/smoke-test-2026-12-21.txt) |
 | 6 | Load test with results, degradation point, improvements | ✅ | [load-test/RESULTS.md](load-test/RESULTS.md) |
 | 7 | Documentation | ✅ | this file |
@@ -342,7 +342,9 @@ the whole history: no leaks found.
 - **High memory:** the app uses ~10% of its memory limit, so the threshold was lowered to 5% in the
   live ConfigMap. Both pods fired after 2 minutes. `terraform apply` then restored 80% (drift
   correction) and the alerts resolved. [Screenshot](docs/screenshots/alert-high-memory-history.jpg).
-- Grafana's delivery status for the Slack contact point: last attempt with **no error**.
+- **Slack:** both alerts arrived as FIRING and then RESOLVED messages in `#alerts`.
+  [Screenshot](docs/screenshots/slack-alerts.jpg). Grafana's delivery status for the contact point:
+  last attempt with **no error**.
 
 ---
 
