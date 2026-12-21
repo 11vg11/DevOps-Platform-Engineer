@@ -6,11 +6,11 @@ env:
   - name: AWS_DEFAULT_REGION
     value: ${region}
 
-sources: [ingress]        # watch Ingress objects only
+sources: [ingress]           # watch Ingress objects only
 domainFilters: ["${domain}"] # never touch other domains
-policy: sync              # create AND delete records (cleanup on destroy)
+policy: sync                 # create AND delete records (cleanup on destroy)
 registry: txt
-txtOwnerId: ${owner_id}   # TXT records mark which records this cluster owns
+txtOwnerId: ${owner_id}      # TXT records mark which records this cluster owns
 interval: 1m
 
 serviceAccount:

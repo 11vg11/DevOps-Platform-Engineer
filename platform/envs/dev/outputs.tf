@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------
-# outputs.tf
+# outputs.tf: layer 2 results (Grafana URL and password, controller IAM roles).
 # ------------------------------------------------------------------
 output "aws_lb_controller_role_arn" {
   description = "IAM role of the AWS Load Balancer Controller."
