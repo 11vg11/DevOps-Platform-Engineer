@@ -1,454 +1,482 @@
-# EKS Platform: Terraform · Helm · Observability · Alerting
+# EKS platform on Spot: Terraform, Helm, Grafana and Slack alerts
 
-> A DevOps / Platform Engineer assignment. An Amazon EKS cluster on Spot nodes, an application deployed with Helm through Terraform, metrics + logs in Grafana, Slack alerts, public HTTPS on a custom domain with an external health check, and a load test.
+An Amazon EKS cluster on two Spot nodes, built entirely with Terraform. A small web app runs on it
+behind HTTPS on a public domain, with metrics, logs, a Grafana dashboard, CPU and memory alerts to
+Slack, an external health check and a load test.
 
-**Status:** 🚧 In progress. See [ROADMAP.md](ROADMAP.md) for the plan.
+DevOps / Platform Engineer assignment. Every task is done and was verified on a live cluster on
+21 December 2026. The cluster was then destroyed: everything below can be rebuilt with four
+`terraform apply` runs (≈ 25 minutes).
+
+| # | Task | Status | Proof |
+|---|---|---|---|
+| 1 | EKS with the Terraform EKS module, 2 Spot nodes, small instance type | ✅ | [nodes](docs/screenshots/deploy-evidence-2026-12-21.txt) |
+| 2 | App deployed by Terraform with `helm_release` | ✅ | [`apps/app-api/terraform/main.tf`](apps/app-api/terraform/main.tf) |
+| 3 | Logs, CPU, memory and more in a Grafana dashboard | ✅ | [dashboard](docs/screenshots/grafana-dashboard-load-test.jpg), [logs](docs/screenshots/grafana-logs.jpg) |
+| 4 | High CPU and high memory alerts to Slack, no secrets in git | ✅ | [CPU alert](docs/screenshots/alert-high-cpu-history.jpg), [memory alert](docs/screenshots/alert-high-memory-history.jpg) |
+| 5 | AWS Load Balancer Controller, public domain, external health check | ✅ | [checks](docs/screenshots/deploy-evidence-2026-12-21.txt), [failover tests](docs/screenshots/smoke-test-2026-12-21.txt) |
+| 6 | Load test with results, degradation point, improvements | ✅ | [load-test/RESULTS.md](load-test/RESULTS.md) |
+| 7 | Documentation | ✅ | this file |
+
+## Contents
+
+1. [Architecture](#1-architecture)
+2. [Repository layout and Terraform layers](#2-repository-layout-and-terraform-layers)
+3. [Engineering decisions](#3-engineering-decisions)
+4. [Prerequisites](#4-prerequisites)
+5. [Deploy](#5-deploy)
+6. [Access and verification](#6-access-and-verification)
+7. [Monitoring and logging](#7-monitoring-and-logging)
+8. [Alerting](#8-alerting)
+9. [Domain, TLS and health check](#9-domain-tls-and-health-check)
+10. [Load test](#10-load-test)
+11. [Security](#11-security)
+12. [Cost](#12-cost)
+13. [Destroy and cleanup](#13-destroy-and-cleanup)
+14. [Limitations and next steps](#14-limitations-and-next-steps)
+15. [Troubleshooting](#15-troubleshooting)
 
 ---
 
-## Table of contents
-1. [Architecture at a glance](#1-architecture-at-a-glance)
-2. [How a request flows](#2-how-a-request-flows)
-3. [Observability flow](#3-observability-flow)
-4. [Alerting flow](#4-alerting-flow)
-5. [Terraform structure & deploy order](#5-terraform-structure--deploy-order)
-6. [Repository layout](#6-repository-layout)
-7. [Tech stack](#7-tech-stack)
-8. [Prerequisites](#8-prerequisites)
-9. [Deploy](#9-deploy)
-10. [Access & verification](#10-access--verification)
-11. [Load test](#11-load-test)
-12. [Security](#12-security)
-13. [Destroy / cleanup](#13-destroy--cleanup)
-14. [Limitations & next steps](#14-limitations--next-steps)
-15. [Timeline](#15-timeline)
-
----
-
-## 1. Architecture at a glance
+## 1. Architecture
 
 ```mermaid
-flowchart TB
-    user(["👤 User / k6 load test"])
-    slack(["💬 Slack"])
+flowchart LR
+    user(["Browser / k6"])
+    hc(["Route 53 health checkers<br/>8 AWS regions"])
+    slack(["Slack #alerts"])
 
-    subgraph aws["☁️ AWS Account (eu-central-1)"]
-        r53["Route 53<br/>app.projectomega.shop"]
-        hc["Route 53 Health Check<br/>GET /healthz"]
-        acm["ACM Certificate<br/>(TLS)"]
-        s3state[("S3<br/>Terraform state")]
+    subgraph aws["AWS eu-central-1"]
+        r53["Route 53 zone<br/>projectomega.shop"]
+        acm["ACM certificate<br/>apex + wildcard"]
 
-        subgraph vpc["VPC 10.0.0.0/16 (2 AZs)"]
+        subgraph vpc["VPC 10.0.0.0/16, 2 AZs"]
             subgraph pub["Public subnets"]
-                alb["Application Load Balancer<br/>(created by LBC)"]
-                nat["NAT Gateway"]
+                alb["ALB<br/>:443 TLS 1.3, :80 → 301"]
+                nat["NAT gateway"]
             end
-
-            subgraph priv["Private subnets"]
-                subgraph eks["EKS Cluster"]
-                    subgraph ng["Managed Node Group: 2 × Spot (t3a/t3.medium)"]
-                        subgraph nsApp["ns: app"]
-                            app["podinfo<br/>2 replicas"]
-                        end
-                        subgraph nsMon["ns: monitoring"]
-                            prom["Prometheus"]
-                            graf["Grafana"]
-                            loki["Loki"]
-                            alloy["Alloy<br/>(DaemonSet)"]
-                        end
-                        subgraph nsSys["ns: kube-system"]
-                            lbc["AWS Load Balancer<br/>Controller"]
-                        end
-                    end
-                end
+            subgraph priv["Private subnets: EKS, 2 × t3.medium Spot"]
+                app["podinfo × 2<br/>ns app"]
+                lbc["LB Controller"]
+                edns["ExternalDNS"]
+                prom["Prometheus"]
+                graf["Grafana"]
+                loki["Loki"]
+                alloy["Alloy"]
             end
         end
     end
 
-    user -->|HTTPS| r53 --> alb
-    acm -.attached.-> alb
-    alb -->|target-type: ip| app
-    lbc -.manages.-> alb
-    hc -.probes.-> r53
-    prom -->|scrape /metrics| app
-    alloy -->|tail pod logs| app
-    alloy --> loki
+    user -->|"1 DNS"| r53
+    user -->|"2 HTTPS"| alb
+    hc -->|"GET /healthz every 30 s"| alb
+    acm -.-> alb
+    alb -->|"3 pod IP"| app
+    alb --> graf
+    lbc -.->|creates| alb
+    edns -.->|"writes A/AAAA"| r53
+    prom -->|"scrape /metrics"| app
+    alloy -->|"pod logs"| loki
     graf --> prom
     graf --> loki
-    graf -->|alerts| slack
-    priv -.egress.-> nat
+    graf -->|"alerts"| slack
+    priv -.->|egress| nat
 ```
 
-**In plain words:**
-- **Terraform** creates everything. The infrastructure layer uses the official `terraform-aws-modules/eks` module, and the Kubernetes workloads use `helm_release`.
-- **2 Spot nodes** run all workloads, which keeps the cost low.
-- **The AWS Load Balancer Controller** watches the `Ingress` and creates a public **ALB** with TLS from **ACM**.
-- **Route 53** points the domain at the ALB, and a **Route 53 Health Check** monitors it from outside AWS's network.
-- **Prometheus** collects metrics, **Alloy → Loki** collects logs, and **Grafana** shows both and sends **alerts to Slack**.
+**In plain words**
+
+- **Terraform creates everything**, in four layers with separate state (next section).
+- **EKS** runs on **2 Spot nodes** (`t3.medium`, one per availability zone) in private subnets.
+  Only the load balancer is public.
+- The **AWS Load Balancer Controller** turns the app's `Ingress` into an **ALB** with an
+  **ACM** certificate. **ExternalDNS** points `app.projectomega.shop` and `grafana.projectomega.shop`
+  at it. Both hosts share **one ALB** (ingress group), which saves about $18 a month.
+- The ALB sends traffic **straight to pod IPs** (`target-type: ip`), possible because the VPC CNI
+  gives every pod a real VPC address.
+- **Prometheus** scrapes the app and the cluster, **Alloy** ships pod logs to **Loki**, **Grafana**
+  shows both and sends **alerts to Slack**.
+- **Route 53 health checkers** in 8 regions call `/healthz` from outside AWS's network.
 
 ---
 
-## 2. How a request flows
+## 2. Repository layout and Terraform layers
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor U as User
-    participant DNS as Route 53
-    participant ALB as ALB (HTTPS :443)
-    participant P as podinfo Pod
-    participant PR as Prometheus
-
-    U->>DNS: resolve app.projectomega.shop
-    DNS-->>U: ALB alias (A record)
-    U->>ALB: HTTPS GET /
-    ALB->>ALB: TLS termination (ACM cert)
-    ALB->>P: HTTP :9898 (pod IP directly)
-    P-->>ALB: 200 OK (JSON)
-    ALB-->>U: 200 OK
-    Note over P,PR: Every 30s Prometheus scrapes /metrics<br/>(request count, latency histogram)
-    PR->>P: GET /metrics
+```text
+.
++-- infra/
+|   +-- bootstrap/          Layer 0, once: S3 state bucket, Route 53 zone, $20 budget alert
+|   +-- modules/            network (VPC), eks (cluster + Spot node group), dns (ACM)
+|   +-- envs/dev/           Layer 1 root: calls network -> eks, and dns
++-- platform/
+|   +-- modules/            aws-lb-controller, external-dns, monitoring, alerting
+|   +-- values/             Helm values and Grafana alerting files (our settings only)
+|   +-- dashboards/         app-api.json, provisioned into Grafana
+|   +-- envs/dev/           Layer 2 root
++-- apps/app-api/
+|   +-- terraform/          Layer 3 root: helm_release podinfo + Route 53 health check
+|   +-- values/podinfo.yaml
++-- load-test/              k6 script, runner, results and RESULTS.md
++-- docs/screenshots/       Evidence: dashboard, logs, alerts, command outputs
++-- .github/workflows/      CI: gitleaks, terraform fmt, validate, tflint
++-- .pre-commit-config.yaml The same checks before every commit
 ```
-
----
-
-## 3. Observability flow
-
-```mermaid
-flowchart LR
-    subgraph sources["Data sources"]
-        app["podinfo<br/>/metrics"]
-        cadv["kubelet / cAdvisor<br/>(container CPU & memory)"]
-        ksm["kube-state-metrics<br/>(pods, restarts, replicas)"]
-        ne["node-exporter<br/>(node CPU, mem, disk)"]
-        logs["Container stdout/stderr<br/>/var/log/pods"]
-    end
-
-    subgraph collect["Collection"]
-        prom["Prometheus"]
-        alloy["Grafana Alloy"]
-    end
-
-    subgraph store["Storage"]
-        tsdb[("Prometheus TSDB<br/>retention 2d")]
-        loki[("Loki")]
-    end
-
-    subgraph view["Visualization"]
-        dash["📊 Grafana Dashboard<br/>CPU · Memory · RPS · Latency<br/>Errors · Restarts · Logs"]
-    end
-
-    app & cadv & ksm & ne --> prom --> tsdb --> dash
-    logs --> alloy --> loki --> dash
-```
-
-**Dashboard panels:**
-
-| Panel | Source | Example query |
-|---|---|---|
-| CPU usage vs limit | cAdvisor | `sum(rate(container_cpu_usage_seconds_total{namespace="app"}[2m])) by (pod)` |
-| Memory usage vs limit | cAdvisor | `sum(container_memory_working_set_bytes{namespace="app"}) by (pod)` |
-| Requests per second | podinfo | `sum(rate(http_request_duration_seconds_count[1m]))` |
-| Latency p95 | podinfo | `histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))` |
-| Error rate (5xx) | podinfo | `sum(rate(http_request_duration_seconds_count{status=~"5.."}[1m]))` |
-| Pod restarts | kube-state-metrics | `increase(kube_pod_container_status_restarts_total{namespace="app"}[1h])` |
-| Application logs | Loki | `{namespace="app"}` |
-
----
-
-## 4. Alerting flow
 
 ```mermaid
 flowchart LR
-    prom[("Prometheus")] --> rules
-
-    subgraph graf["Grafana Alerting"]
-        rules["Alert rules<br/>① High CPU > 80% of limit for 2m<br/>② High Memory > 80% of limit for 2m"]
-        cp["Contact point: Slack"]
-        rules -->|Firing / Resolved| cp
-    end
-
-    secret["🔒 K8s Secret<br/>slack-webhook-url"] -.env var.-> cp
-    tfvar["TF_VAR_slack_webhook_url<br/>(never committed)"] -.Terraform creates.-> secret
-    cp -->|Incoming Webhook| slack(["💬 #alerts channel"])
-
-    hc["Route 53 Health Check"] --> cw["CloudWatch Alarm"] --> sns["SNS Topic"] --> email(["📧 Email / Slack"])
+    b["<b>0 · infra/bootstrap</b><br/>state bucket · DNS zone · budget<br/><i>long-lived</i>"]
+    i["<b>1 · infra/envs/dev</b><br/>VPC · EKS · 2 Spot nodes · ACM"]
+    p["<b>2 · platform/envs/dev</b><br/>LB Controller · ExternalDNS<br/>Prometheus · Grafana · Loki · Alloy · alerts"]
+    a["<b>3 · apps/app-api/terraform</b><br/>podinfo · health check"]
+    b --> i --> p --> a
 ```
 
-There are two independent alerting paths:
-- **Inside the cluster (Grafana):** resource alerts (CPU/memory) for the application.
-- **Outside the cluster (Route 53 + CloudWatch):** "the site is down" alerts. These still fire when the cluster itself is broken.
-
----
-
-## 5. Terraform structure & deploy order
-
-Three layers, each with **its own Terraform state**, applied in order and destroyed in reverse.
-The Helm and Kubernetes providers need a cluster that already exists, so creating the cluster and
-deploying into it from one state would make `plan` and `destroy` fragile. Destroying the app first
-also lets the Load Balancer Controller remove the ALB before the controller itself goes away.
-
-```mermaid
-flowchart LR
-    b["<b>infra/bootstrap</b><br/>S3 state · Route 53 zone · budget<br/><i>once, long-lived</i>"]
-    i["<b>infra/envs/dev</b><br/>network · EKS + 2 Spot nodes · ACM"]
-    p["<b>platform/envs/dev</b><br/>LB Controller · ExternalDNS<br/>Prometheus · Grafana · Loki · Alloy · Slack alerts"]
-    a["<b>apps/app-api/terraform</b><br/>podinfo · Route 53 health check"]
-    b -->|0| i -->|1| p -->|2| a
-```
-
-| Layer | Root you apply | State key | Assignment task |
-| --- | --- | --- | --- |
-| Bootstrap | `infra/bootstrap` | `bootstrap.tfstate` | foundation |
+| Layer | Root to apply | State key | Tasks |
+|---|---|---|---|
+| 0 · Bootstrap | `infra/bootstrap` | `bootstrap.tfstate` | foundation |
 | 1 · Infra | `infra/envs/dev` | `infra/dev.tfstate` | 1, 5 |
 | 2 · Platform | `platform/envs/dev` | `platform/dev.tfstate` | 3, 4, 5 |
 | 3 · App | `apps/app-api/terraform` | `apps/app-api/dev.tfstate` | 2, 5 |
 
-Layers 2 and 3 read layer 1's outputs (cluster name, VPC, certificate) with `terraform_remote_state`.
+**Why separate layers?** The Helm and Kubernetes providers need a cluster that already exists.
+Creating the cluster and installing into it from one state makes `plan` fail on a fresh account and
+makes `destroy` fragile. Separate layers also mean the app can be redeployed in seconds without
+touching the cluster, and destroying in reverse order lets the controllers clean up the ALB and DNS
+records they created. Layers 2 and 3 read layer 1's outputs through `terraform_remote_state`, so
+nothing is copied by hand.
+
+Every module has `main.tf`, `variables.tf`, `outputs.tf` and `versions.tf`. Modules are thin: they
+wrap the community modules and upstream charts and expose only the inputs used here. Every
+module, chart and provider version is pinned.
 
 ---
 
-## 6. Repository layout
+## 3. Engineering decisions
 
-```text
-.
-+-- README.md
-+-- Makefile                      make infra | platform | app | destroy-all
-+-- backend.hcl.example           Shared S3 backend settings (backend.hcl is git-ignored)
-+-- .pre-commit-config.yaml       gitleaks, terraform fmt/validate, tflint, yaml checks
-+-- .tflint.hcl
-+-- .gitignore
-+-- docs/
-|   +-- architecture.png
-|   +-- load-test-results.md
-|   +-- screenshots/
-+-- infra/                        Layer 1: AWS foundation
-|   +-- bootstrap/                S3 state bucket, hosted zone, budget (run once, local state first)
-|   +-- modules/
-|   |   +-- network/              wraps terraform-aws-modules/vpc
-|   |   +-- eks/                  wraps terraform-aws-modules/eks + Spot node group
-|   |   +-- dns/                  ACM certificate + validation
-|   +-- envs/dev/                 backend, versions, providers, main (calls the modules), outputs
-+-- platform/                     Layer 2: cluster add-ons
-|   +-- modules/
-|   |   +-- aws-lb-controller/    Pod Identity role + helm_release
-|   |   +-- external-dns/         Pod Identity role + helm_release
-|   |   +-- monitoring/           kube-prometheus-stack, loki, alloy, dashboard
-|   |   +-- alerting/             namespace + Slack webhook Secret
-|   +-- values/                   Helm values: kube-prometheus-stack, grafana-alerting, loki, alloy
-|   +-- dashboards/app-api.json
-|   +-- envs/dev/
-+-- apps/
-|   +-- app-api/                  Layer 3: the application
-|       +-- terraform/            helm_release podinfo + Route 53 health check
-|       +-- values/dev.yaml
-+-- load-test/
-    +-- k6/                       smoke.js, stepped.js
-```
-
-Each module folder holds `main.tf`, `variables.tf` and `outputs.tf`. Modules stay thin: they wrap the
-public modules and charts and expose only the inputs we use.
-
----
-
-## 7. Tech stack
-
-| Layer | Tool | Why |
+| Decision | Why | Trade-off |
 |---|---|---|
-| IaC | Terraform ≥ 1.10 | Required. Native S3 state locking |
-| Cluster | Amazon EKS (module v20+) | Required |
-| Compute | Managed node group, **2 × Spot** `t3a.medium`/`t3.medium` | Smallest type that fits app + monitoring (2 vCPU / 4 GiB). Several types → better Spot availability |
-| Packaging | Helm via `helm_release` | Required |
-| App | [podinfo](https://github.com/stefanprodan/podinfo) | Tiny Go app with `/metrics`, `/healthz`, `/readyz`, structured logs |
-| Ingress | AWS Load Balancer Controller → ALB | Required |
-| TLS / DNS | ACM + Route 53 | Managed certificates, alias records |
-| Metrics | kube-prometheus-stack | Prometheus + Grafana + exporters in one chart |
-| Logs | Loki + Grafana Alloy | Native in Grafana. Alloy replaces the deprecated Promtail |
-| Alerts | Grafana Alerting → Slack | Required |
-| Uptime | Route 53 Health Check + CloudWatch | External check from multiple regions |
-| Load test | k6 | Scriptable, clear metrics output |
+| **`t3.medium` Spot**, with `t3a.medium` as a second type | Smallest size that fits the app plus the monitoring stack: 2 vCPU, 4 GiB, **17 pods per node** (VPC CNI limit). `t3.small` allows only 11 pods, too few. Two types give Spot two capacity pools | Spot nodes can be reclaimed with 2 min notice: covered by 2 replicas, a spread rule and a PodDisruptionBudget |
+| **EKS module v21, Kubernetes 1.37** | Current module and a version in standard support (extended support costs 6× more) | |
+| **Pod Identity** for the LB Controller and ExternalDNS | Newer and simpler than IRSA: no OIDC trust policy per role, one EKS add-on | Requires the `eks-pod-identity-agent` add-on |
+| **ExternalDNS** for app records | The ALB is created by the controller after Terraform has planned, so Terraform cannot know its address. ExternalDNS writes the record once the ALB exists and deletes it when the Ingress goes | One more controller, scoped to this zone only |
+| **One ALB for app and Grafana** (`group.name`) | One load balancer instead of two (~$18/month less) | Both share listeners; fine for one team |
+| **Hosted zone in bootstrap** | A recreated zone gets 4 new nameservers, and GoDaddy would need updating each time | |
+| **Health check in the app layer** | It checks the app: created earlier, it would report unhealthy until the app exists | |
+| **podinfo** as the app | Made for Kubernetes demos: `/healthz`, `/readyz`, Prometheus metrics, JSON logs | |
+| **Grafana alerting** (no Alertmanager) | Task asks for alerts *in Grafana*; one place for dashboards and alerts | Prometheus rule alerts would need Alertmanager |
+| **Alert rules as % of the pod limit** | 90% of a pod's own limit means throttling (CPU) or an OOM kill (memory) is near, whatever the node looks like | Pods without limits are not covered |
+| **Alerts and dashboards as code** via Grafana sidecars | ConfigMaps/Secrets labelled `grafana_dashboard` / `grafana_alert` are loaded live; other modules add alerts without touching the Grafana release | |
+| **Loki single binary, Alloy as one Deployment** | Smallest working setup for 2 nodes. Alloy reads logs through the Kubernetes API: no hostPath mount, no root on nodes | Does not scale: at real volume use Loki on S3 and Alloy as a DaemonSet |
+| **No persistent volumes** | The cluster has no EBS CSI driver, which keeps IAM and cost down | Metrics and logs are lost when Prometheus or Loki restart (2-day retention anyway) |
+| **Single NAT gateway** | Saves about $38/month (a second NAT at $0.052/h) | Not highly available |
+| **S3 state with native locking** (`use_lockfile`) | No DynamoDB table needed (Terraform ≥ 1.10) | |
 
 ---
 
-## 8. Prerequisites
+## 4. Prerequisites
 
-- AWS account + IAM permissions to create VPC/EKS/IAM/Route 53/ACM
-- Domain **`projectomega.shop`** (registered at GoDaddy) with nameservers delegated to Route 53 (see [Domain setup](#domain-setup-godaddy--route-53))
-- A Slack workspace with an **Incoming Webhook** URL
-- Local tools:
+- An AWS account and an IAM identity allowed to create VPC, EKS, IAM, Route 53, ACM, S3 and budget
+  resources. This repo uses the CLI profile `eks-platform`.
+- A domain. Here: `projectomega.shop`, registered at GoDaddy, DNS served by Route 53.
+- A Slack workspace with an [Incoming Webhook](https://api.slack.com/messaging/webhooks) for the
+  alerts channel.
+- Tools (versions used):
 
 | Tool | Version |
 |---|---|
-| terraform | ≥ 1.10 |
-| aws CLI | v2 |
-| kubectl | ≈ cluster version |
-| helm | ≥ 3.14 |
-| k6 | latest |
+| Terraform | 1.17 (≥ 1.10 needed for S3 native locking) |
+| AWS CLI | v2 |
+| kubectl | 1.37 |
+| Helm | 3.x / 4.x (only for inspecting; Terraform installs the charts) |
+| k6 | 2.x (load test only) |
+| pre-commit, gitleaks, tflint | optional, for the local checks |
 
 ---
 
-### Domain setup (GoDaddy → Route 53)
+## 5. Deploy
 
-GoDaddy stays the **registrar** (it owns the registration). **Route 53** serves the DNS, so Terraform can manage records, ACM validation and the health check.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant TF as Terraform (bootstrap)
-    participant R53 as Route 53
-    participant GD as GoDaddy
-    participant TLD as .shop registry
-    TF->>R53: create hosted zone projectomega.shop
-    R53-->>TF: 4 nameservers (ns-xxx.awsdns-xx.*)
-    Note over GD: manual step, once
-    GD->>TLD: set custom nameservers → Route 53 NS
-    TLD-->>GD: delegation active (minutes … 48h)
-    Note over R53: from now on, every record<br/>(app.projectomega.shop, ACM validation)<br/>is managed by Terraform
-```
+### 5.1 Secrets and settings (never committed)
 
 ```bash
-cd terraform/bootstrap && terraform apply
-terraform output name_servers          # copy these 4 values
+export AWS_PROFILE=eks-platform
+cp .env.example .env && chmod 600 .env    # put the real Slack webhook in .env
+source .env                               # sets TF_VAR_slack_webhook_url
 ```
 
-1. GoDaddy → **My Products** → `projectomega.shop` → **DNS** → **Nameservers** → **Change** → *"I'll use my own nameservers"*.
-2. Paste the 4 Route 53 nameservers and save.
-3. Check it: `dig NS projectomega.shop +short` should list the `awsdns` servers.
-
-> ⚠️ The hosted zone is kept in `bootstrap` on purpose. Each time a zone is recreated, Route 53 gives it **new** nameservers, and GoDaddy would need to be updated again.
-
-| Hostname | Points to | Purpose |
+| File (git-ignored) | Copy from | Holds |
 |---|---|---|
-| `app.projectomega.shop` | ALB (alias A record) | Public application |
-| `_xxxx.projectomega.shop` | ACM (CNAME) | Certificate DNS validation |
+| `.env` | `.env.example` | Slack webhook (`TF_VAR_slack_webhook_url`) |
+| `backend.hcl` | `backend.hcl.example` | State bucket name (contains the account ID) |
+| `infra/bootstrap/terraform.tfvars` | `terraform.tfvars.example` | Budget alert email |
+| `infra/envs/dev/terraform.tfvars` | `terraform.tfvars.example` | Your public IP for the Kubernetes API (`admin_cidrs`) |
 
-
----
-
-## 9. Deploy
+### 5.2 Layer 0: bootstrap (once)
 
 ```bash
-# 0. Credentials and secrets (never commit these)
-export AWS_PROFILE=my-profile
-export TF_VAR_slack_webhook_url="https://hooks.slack.com/services/XXX/YYY/ZZZ"
-export TF_VAR_grafana_admin_password="$(openssl rand -base64 18)"
-
-# 1. Remote state bucket (one time)
-cd terraform/bootstrap && terraform init && terraform apply
-
-# 2. Network + cluster + DNS
-cd ../01-infra
-cp terraform.tfvars.example terraform.tfvars   # set domain, region
-terraform init && terraform apply
-aws eks update-kubeconfig --name <cluster-name> --region <region>
-kubectl get nodes -L eks.amazonaws.com/capacityType   # expect 2 × SPOT
-
-# 3. Everything inside the cluster
-cd ../02-platform
-terraform init && terraform apply
+cd infra/bootstrap
+terraform init && terraform apply           # local state: the bucket does not exist yet
+terraform output state_bucket               # -> put it into ../../backend.hcl
+terraform init -backend-config=../../backend.hcl -migrate-state   # move the state into S3
+terraform output name_servers               # the 4 Route 53 nameservers
 ```
+
+**Point the domain at Route 53 (once).** GoDaddy → My Products → `projectomega.shop` → DNS →
+Nameservers → Change → *I'll use my own nameservers* → paste the 4 values. Check with
+`dig NS projectomega.shop +short`. Propagation takes minutes to 48 hours, and the ACM certificate in
+layer 1 waits for it.
+
+### 5.3 Layers 1 to 3
+
+```bash
+# Layer 1: VPC, EKS, 2 Spot nodes, ACM certificate (~15 min)
+cd infra/envs/dev
+echo "admin_cidrs = [\"$(curl -s https://checkip.amazonaws.com)/32\"]" >> terraform.tfvars
+terraform init -backend-config=../../../backend.hcl
+terraform apply
+$(terraform output -raw kubeconfig_command)        # aws eks update-kubeconfig ...
+kubectl get nodes -L eks.amazonaws.com/capacityType  # 2 nodes, SPOT
+
+# Layer 2: LB Controller, ExternalDNS, monitoring, alerting (~5 min)
+cd ../../../platform/envs/dev
+terraform init -backend-config=../../../backend.hcl
+terraform apply                                    # needs TF_VAR_slack_webhook_url from .env
+
+# Layer 3: the app and the health check (~1 min)
+cd ../../../apps/app-api/terraform
+terraform init -backend-config=../../../backend.hcl
+terraform apply
+```
+
+Order matters: layer 3 creates a `ServiceMonitor`, whose CRD comes with layer 2.
 
 ---
 
-## 10. Access & verification
+## 6. Access and verification
 
 | What | How |
 |---|---|
-| Application | `https://app.projectomega.shop` |
-| Health endpoint | `https://app.projectomega.shop/healthz` |
-| Grafana | `kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80` → http://localhost:3000 |
-| Health check status | AWS Console → Route 53 → Health checks |
-| Test an alert | `curl https://app.projectomega.shop/stress/cpu` *(or run the k6 test)* → watch Slack |
+| App | <https://app.projectomega.shop> |
+| Health endpoint | <https://app.projectomega.shop/healthz> |
+| Grafana | <https://grafana.projectomega.shop>, user `admin`, password: `terraform -chdir=platform/envs/dev output -raw grafana_admin_password` |
+| Dashboard | Grafana → Dashboards → **App API (podinfo)** |
+| Alerts | Grafana → Alerting → Alert rules → folder `app-api` |
+| Health check | AWS console → Route 53 → Health checks, or `aws route53 get-health-check-status --health-check-id $(terraform -chdir=apps/app-api/terraform output -raw health_check_id)` |
 
----
+Checks run after the last deploy ([full output](docs/screenshots/deploy-evidence-2026-12-21.txt),
+[failover tests](docs/screenshots/smoke-test-2026-12-21.txt)):
 
-## 11. Load test
-
-```mermaid
-xychart-beta
-    title "k6 ramp-up stages (virtual users)"
-    x-axis ["0-2m", "2-4m", "4-6m", "6-8m", "8-10m", "10-12m"]
-    y-axis "VUs" 0 --> 450
-    line [10, 50, 100, 200, 400, 0]
-```
-
-Results will be filled in after the test runs. See [`docs/load-test-report.md`](docs/load-test-report.md).
-
-| Metric | Value |
+| Check | Result |
 |---|---|
-| Tool / config | k6, staged ramp-up 10 → 400 VUs |
-| Total requests | _TBD_ |
-| Peak RPS | _TBD_ |
-| Latency avg / p95 / p99 | _TBD_ |
-| Error rate | _TBD_ |
-| Degradation point | _TBD_ |
+| 2 nodes, `SPOT`, `t3.medium`, one per AZ | ✅ |
+| 2 app pods, one per node; PDB allows 1 disruption | ✅ |
+| `https://app…` → `200`, `http://app…` → `301` to HTTPS, TLS 1.1 refused | ✅ |
+| `https://grafana…` → login page | ✅ |
+| Route 53 health check: 16 of 16 observations `Success` | ✅ |
+| Pod deleted under traffic: 40 of 40 requests `200` | ✅ |
+| Node drained under traffic (Spot interruption drill): 60 of 60 requests `200` | ✅ |
 
 ---
 
-## 12. Security
+## 7. Monitoring and logging
 
-- No secrets in Git. The Slack webhook and Grafana password come from `TF_VAR_*` env vars → K8s Secrets. `*.tfvars` is git-ignored, and only `*.tfvars.example` is committed.
-- `gitleaks` runs in pre-commit.
-- Sensitive Terraform variables are marked `sensitive = true`.
-- Nodes run in **private subnets**. Only the ALB is public.
-- The Load Balancer Controller uses **IRSA** (least-privilege IAM role for its service account), not node IAM.
-- Grafana is **not exposed publicly** (port-forward only).
-- The S3 state bucket is encrypted and versioned, and public access is blocked.
+| Source | Collected by | Gives |
+|---|---|---|
+| podinfo `/metrics` | Prometheus via `ServiceMonitor` (every 15 s) | Request rate by status, request latency histogram |
+| kubelet / cAdvisor | Prometheus | Container CPU, memory, throttling, network |
+| kube-state-metrics | Prometheus | Pod readiness, restarts, limits and requests, placement |
+| node-exporter | Prometheus | Node CPU, memory, disk |
+| Pod stdout (JSON) | Alloy → Loki | Application logs, one line per request |
+
+The dashboard [`platform/dashboards/app-api.json`](platform/dashboards/app-api.json) is created by
+Terraform as a ConfigMap that Grafana's sidecar loads. Every panel has a description.
+
+| Row | Panels |
+|---|---|
+| Overview | Ready pods · Requests/s · Error rate (5xx) · p95 server time · CPU vs limit (busiest pod) · Restarts (1h) |
+| Traffic | Requests per second by status · Server processing time p50/p95/p99 |
+| Resources | CPU per pod with request and limit · Memory per pod with request and limit · CPU throttling · Network in/out · Pods per node |
+| Logs | Application logs from Loki, with a search box |
+
+![Dashboard during the load test](docs/screenshots/grafana-dashboard-load-test.jpg)
+
+More: [network, placement and logs](docs/screenshots/grafana-dashboard-network-logs.jpg) ·
+[logs panel](docs/screenshots/grafana-logs.jpg). The logs also show the Route 53 and ALB health
+checkers calling `/healthz`.
 
 ---
 
-## 13. Destroy / cleanup
+## 8. Alerting
 
 ```mermaid
 flowchart LR
-    a["terraform destroy<br/>02-platform"] --> b{"ALB & target groups<br/>gone?"}
-    b -- yes --> c["terraform destroy<br/>01-infra"]
-    b -- no --> w["wait / delete Ingress<br/>check EC2 → Load Balancers"] --> b
-    c --> d["terraform destroy<br/>bootstrap<br/>(empty the bucket first)"]
+    prom[("Prometheus")] --> rules
+    subgraph grafana["Grafana alerting"]
+        rules["Rules, every 1 min<br/>High CPU: > 80% of limit for 2 min<br/>High memory: > 80% of limit for 2 min"]
+        cp["Contact point slack-alerts"]
+        rules -->|"firing / resolved"| cp
+    end
+    env["TF_VAR_slack_webhook_url<br/>(.env, git-ignored)"] -->|Terraform| secret["Kubernetes Secret<br/>grafana-alerting-slack"]
+    secret -.->|sidecar loads| cp
+    cp -->|Incoming Webhook| slack(["Slack #alerts"])
 ```
 
-```bash
-cd terraform/02-platform && terraform destroy
-aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName'  # should be empty
-cd ../01-infra && terraform destroy
-cd ../bootstrap && terraform destroy
-```
+| Rule | Query (per pod) | Fires when | Why it matters |
+|---|---|---|---|
+| **High CPU usage** | CPU used ÷ CPU limit × 100 | > 80% for 2 min | The pod is being throttled: latency rises (seen in the load test) |
+| **High memory usage** | working-set memory ÷ memory limit × 100 | > 80% for 2 min | At 100% the kernel OOM-kills the pod |
 
-> ℹ️ Destroy `bootstrap` only when the project is fully finished. It holds the state bucket and the `projectomega.shop` hosted zone. After that, reset the nameservers in GoDaddy to the defaults.
+Both rules are in [`platform/values/grafana-alert-rules.yaml`](platform/values/grafana-alert-rules.yaml),
+thresholds and duration are module variables. Slack messages say FIRING or RESOLVED, name the pod and
+link to Grafana. Notifications repeat every 4 hours while an alert keeps firing.
 
-> ⚠️ Destroy `02-platform` **first**. The ALB is created by the controller, not by Terraform. If the cluster is deleted first, the ALB and its security groups are left behind and block the VPC deletion.
+**How the webhook stays out of git:** it exists only in the git-ignored `.env`. Terraform reads it as
+a `sensitive` variable and writes it into a Kubernetes **Secret** (not a ConfigMap). Grafana's
+sidecar loads that Secret as the contact point. `gitleaks` runs before every commit and in CI over
+the whole history: no leaks found.
+
+**How it was tested** (21 Dec 2026):
+
+- **High CPU:** a 5-minute load of 300 users. Pending at 99% of the limit, Alerting 2 minutes later,
+  Normal when the load stopped. [Screenshot](docs/screenshots/alert-high-cpu-history.jpg).
+- **High memory:** the app uses ~10% of its memory limit, so the threshold was lowered to 5% in the
+  live ConfigMap. Both pods fired after 2 minutes. `terraform apply` then restored 80% (drift
+  correction) and the alerts resolved. [Screenshot](docs/screenshots/alert-high-memory-history.jpg).
+- Grafana's delivery status for the Slack contact point: last attempt with **no error**.
 
 ---
 
-## 14. Limitations & next steps
+## 9. Domain, TLS and health check
+
+| Record | Type | Created by | Purpose |
+|---|---|---|---|
+| `projectomega.shop` | NS, SOA | Route 53 | The zone; GoDaddy delegates to these 4 nameservers |
+| `_…​.projectomega.shop` | CNAME | Terraform (`infra/modules/dns`) | Proves domain ownership to ACM; stays for automatic renewal |
+| `app.projectomega.shop` | A / AAAA alias → ALB | ExternalDNS | The app |
+| `grafana.projectomega.shop` | A / AAAA alias → ALB | ExternalDNS | Grafana |
+| `a-app…`, `aaaa-app…` | TXT | ExternalDNS | Ownership marker: ExternalDNS only changes records with `owner=eks-platform` |
+
+- **TLS:** one free ACM certificate for `projectomega.shop` and `*.projectomega.shop`, validated by
+  DNS, renewed automatically. The ALB uses `ELBSecurityPolicy-TLS13-1-2-2021-06` (TLS 1.2 and 1.3
+  only) and redirects HTTP to HTTPS.
+- **Alias records, not fixed IPs:** ALB IP addresses change; an alias always answers with the
+  current ones.
+- **External health check:** Route 53 checkers in 8 regions call
+  `https://app.projectomega.shop/healthz` every 30 s. 3 failures in a row mark it unhealthy. It runs
+  outside the cluster, so it also catches DNS, certificate and load balancer failures that in-cluster
+  monitoring cannot see. Defined in [`apps/app-api/terraform/healthcheck.tf`](apps/app-api/terraform/healthcheck.tf).
+
+---
+
+## 10. Load test
+
+Full report: **[load-test/RESULTS.md](load-test/RESULTS.md)**. k6, `GET /` over the public HTTPS
+path, 60 s at each concurrency level.
+
+| VUs | RPS | p95 | p99 | Errors |
+|---:|---:|---:|---:|---:|
+| 10 | 135 | 77 ms | 84 ms | 0% |
+| 50 | 587 | 99 ms | 106 ms | 0% |
+| 100 | 1,044 | 112 ms | 136 ms | 0% |
+| 200 | **1,325** (peak) | 440 ms | 543 ms | 0% |
+| 400 | 1,076 | **1,047 ms** | 1,969 ms | 0.04% |
+
+- **Degradation starts between 100 and 200 concurrent users.** Practical capacity is about
+  **1,000 RPS** with p95 near 110 ms. At 400 users throughput falls and p95 passes 1 s.
+- **Cause:** the pod **CPU limit** (0.2 cores). The busiest pod was throttled 95% of the time while
+  the nodes were only 15–20% busy and memory stayed at ~10%. Time inside the handler stayed under
+  5 ms: the extra latency is waiting for CPU.
+- **Top improvements:** raise or drop the CPU limit, HPA plus node autoscaling, `least_outstanding_requests`
+  on the ALB, test from inside the region.
+
+---
+
+## 11. Security
+
+- **No secrets in git.** Slack webhook in the git-ignored `.env`, Grafana admin password generated by
+  Terraform (`random_password`), both stored only as Kubernetes Secrets and in encrypted state.
+  `*.tfvars`, `backend.hcl`, state and plans are git-ignored; only `*.example` files are committed.
+- **Scanning:** gitleaks and `detect-private-key` in pre-commit and gitleaks in CI.
+- **Kubernetes API** reachable publicly **only from `admin_cidrs`** (your IP); a validation rule
+  refuses `0.0.0.0/0`. Nodes reach it privately.
+- **Network:** nodes and pods in private subnets; only the ALB is public. TLS 1.2+ only.
+- **IAM least privilege:** the LB Controller and ExternalDNS get their own roles through Pod
+  Identity, not the node role. ExternalDNS may change **only this hosted zone**.
+- **Access to the cluster** through an EKS access entry for the identity that ran Terraform.
+- **State:** S3 bucket encrypted, versioned, public access blocked, TLS-only bucket policy, native
+  locking.
+- **Grafana** is public but behind a generated admin password, anonymous access off.
+- **Cost guard:** a $20 monthly budget emails at 80% of actual spend.
+
+---
+
+## 12. Cost
+
+While running (eu-central-1, live Spot price on 21 Dec 2026): **≈ $0.24/hour, ≈ $5.70/day**.
+
+| Item | $/hour |
+|---|---:|
+| EKS control plane | 0.100 |
+| NAT gateway | 0.052 |
+| 2 × t3.medium Spot (on-demand would be ~2.5× more) | 0.039 |
+| ALB (shared by app and Grafana) | 0.027 |
+| 3 public IPv4 addresses | 0.015 |
+| EBS for 2 nodes | 0.005 |
+
+After `destroy`, only bootstrap remains: about $0.50/month for the hosted zone plus cents for S3.
+
+---
+
+## 13. Destroy and cleanup
+
+Destroy in **reverse order**. Each step lets a controller remove what it created before the
+controller itself is deleted.
+
+```bash
+source .env
+terraform -chdir=apps/app-api/terraform destroy   # app + health check; ExternalDNS deletes app.* record
+terraform -chdir=platform/envs/dev destroy        # Grafana Ingress -> LB Controller deletes the ALB
+aws elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName'   # must be empty
+terraform -chdir=infra/envs/dev destroy           # EKS, nodes, NAT, VPC, certificate
+```
+
+- If the platform destroy hangs on `kube-prometheus-stack`, the `Prometheus` object is stuck on a
+  finalizer that only the (already deleted) operator can remove. Clear it:
+  `kubectl -n monitoring patch prometheus kube-prometheus-stack-prometheus --type=merge -p '{"metadata":{"finalizers":[]}}'`
+- If an ALB is still listed after the platform destroy, delete it (and its `k8s-…` security groups)
+  before destroying infra, or the VPC deletion fails.
+- **Bootstrap stays** between sessions: it holds the state bucket and the hosted zone. When the
+  project is finished for good: empty the bucket, `terraform destroy` in `infra/bootstrap`, then
+  reset the nameservers in GoDaddy.
+
+---
+
+## 14. Limitations and next steps
 
 | Limitation | Next step |
 |---|---|
-| Single NAT gateway (not HA) | One NAT per AZ |
-| Fixed 2 nodes, no autoscaling | Karpenter / Cluster Autoscaler + HPA |
-| Prometheus/Loki on local storage, short retention | Amazon Managed Prometheus, or Loki on S3 |
-| Manual `terraform apply` | GitHub Actions with OIDC → plan on PR, apply on merge |
-| Helm releases managed by Terraform | GitOps with Argo CD |
-| Secrets passed via env vars | External Secrets Operator + AWS Secrets Manager |
+| Prometheus and Loki use `emptyDir`: data lost on restart | EBS CSI driver + gp3 volumes, or Amazon Managed Prometheus and Loki on S3 |
+| Fixed 2 nodes, fixed 2 replicas | Karpenter for Spot nodes, HPA for the app |
+| Single NAT gateway | One per AZ for HA |
+| CPU limit makes the app throttle early (load test) | Tune requests/limits from the measured profile |
+| Alerts cover CPU and memory only | Latency SLO alert, a health-check CloudWatch alarm, pod restart alert |
+| `apply` runs from a laptop | GitHub Actions with OIDC: plan on PR, apply on merge |
+| Helm releases managed by Terraform | GitOps (Argo CD / Flux) for in-cluster apps |
+| Secrets passed through Terraform variables (they end up in state) | External Secrets Operator + AWS Secrets Manager |
+| Grafana login is a single admin account | SSO (GitHub / Google OAuth), viewer roles |
 | No WAF | AWS WAF on the ALB |
+| One environment (`dev`) | `envs/prod` reusing the same modules with its own state |
 
 ---
 
-## 15. Timeline
+## 15. Troubleshooting
 
-```mermaid
-gantt
-    title 7-day delivery plan
-    dateFormat  YYYY-MM-DD
-    axisFormat  Day %d
-    section Infrastructure
-    Repo, state, VPC, EKS (Spot)     :d1, 2026-12-16, 1d
-    LB Controller + app (Helm)       :d2, after d1, 1d
-    Domain, TLS, health check        :d3, after d2, 1d
-    section Observability
-    Prometheus, Loki, dashboard      :d4, after d3, 1d
-    Alerts to Slack                  :d5, after d4, 1d
-    section Validation & Docs
-    k6 load test + report            :d6, after d5, 1d
-    README, diagram, cleanup         :d7, after d6, 1d
-```
+Problems met while building this, and their fixes:
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Loki pod `CrashLoopBackOff`: `mkdir /var/loki: read-only file system` | Read-only root filesystem and no volume when persistence is off | `extraVolumes` `emptyDir` mounted at `/var/loki` ([`loki.yaml`](platform/values/loki.yaml)) |
+| `cannot re-use a name that is still in use` on re-apply | A failed Helm install is not in Terraform state but still in Helm | `helm -n monitoring uninstall loki`, then apply again |
+| Health check fails right after deploy (`NXDomain`) | DNS resolvers cached "not found" from before the record existed (SOA negative TTL) | Wait up to 15 minutes |
+| `curl` to the new hostname fails locally, works from other resolvers | Same negative caching on the laptop | Wait, or `curl --resolve` to test |
+| Changed alert rules not picked up | Sidecar in init-only mode | `initAlerts: false`: the sidecar watches and calls Grafana's reload API |
+| `terraform destroy` of the platform hangs on kube-prometheus-stack | Helm deletes the Prometheus operator before the `Prometheus` object, whose finalizer only the operator clears | Remove the finalizer (command in [section 13](#13-destroy-and-cleanup)) |
+| Grafana dashboard panel shows "No data" for errors | No 5xx series exist when there are no errors | `or vector(0)` in the query |
