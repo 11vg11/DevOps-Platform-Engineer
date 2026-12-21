@@ -422,7 +422,8 @@ path, 60 s at each concurrency level.
     account's SSM parameters. Verified with the IAM policy simulator.
 
   Logs of a public repo are public, so the workflow shows only *which* resources would change,
-  never their values.
+  never their values. Pull requests from forks and from Dependabot receive no repository secrets,
+  so the plan is skipped for them; a Dependabot update is planned by the push to `main`.
 - **Accepted risks** are listed with reasons in [`.trivyignore.yaml`](.trivyignore.yaml): the
   public EKS endpoint (restricted to the admin IP), node outbound traffic through the NAT, and the
   state bucket encrypted with AWS-managed keys instead of a customer-managed KMS key.

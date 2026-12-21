@@ -32,8 +32,14 @@ jobs:
   plan:
     name: Plan (${{ matrix.root }})
     runs-on: ubuntu-latest
-    # Pull requests from forks get no secrets and no OIDC token: skip them.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    # Skip PRs that get no repository secrets, so the plan cannot log in:
+    #  - PRs from forks (GitHub also gives them no OIDC token)
+    #  - Dependabot PRs (they only see Dependabot secrets). Their changes
+    #    are planned again by the push to main after merging.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]')
     permissions:
       contents: read
       id-token: write # allow this job to request the GitHub OIDC token
