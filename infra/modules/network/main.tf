@@ -36,6 +36,16 @@ module "vpc" {
   enable_nat_gateway = true # nodes in private subnets need outbound internet (pull images)
   single_nat_gateway = true # one NAT for both AZs: saves ~$1.10/day, not HA (documented limitation)
 
+  # VPC Flow Logs: a record of REJECTED connections (port scans, blocked
+  # traffic) for security investigations. REJECT only and 7 days keep the
+  # CloudWatch cost to cents; ALL would log every packet flow.
+  enable_flow_log                                 = true
+  flow_log_traffic_type                           = "REJECT"
+  flow_log_destination_type                       = "cloud-watch-logs"
+  create_flow_log_cloudwatch_log_group            = true
+  create_flow_log_cloudwatch_iam_role             = true
+  flow_log_cloudwatch_log_group_retention_in_days = 7
+
   # Tags the AWS Load Balancer Controller uses to find subnets
   public_subnet_tags  = { "kubernetes.io/role/elb" = 1 }
   private_subnet_tags = { "kubernetes.io/role/internal-elb" = 1 }
