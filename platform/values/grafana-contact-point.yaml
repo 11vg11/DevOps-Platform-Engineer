@@ -1,0 +1,31 @@
+# Grafana alerting provisioning: where notifications go.
+# Rendered by Terraform into a Kubernetes SECRET (it contains the webhook).
+# ${webhook_url} comes from TF_VAR_slack_webhook_url, never from git.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: slack-alerts
+    receivers:
+      - uid: slack-alerts
+        type: slack
+        settings:
+          url: ${webhook_url}
+          title: >-
+            {{ if eq .Status "firing" }}:red_circle: FIRING{{ else }}:large_green_circle: RESOLVED{{ end }}:
+            {{ .CommonLabels.alertname }}
+          text: >-
+            {{ range .Alerts }}*{{ .Annotations.summary }}*
+            {{ .Annotations.description }}
+            {{ end }}
+            <${grafana_url}/alerting/list|Open Grafana alerts>
+        disableResolveMessage: false # also tell Slack when it recovers
+
+# Every alert goes to Slack. Grouped per rule, re-sent every 4h while firing.
+policies:
+  - orgId: 1
+    receiver: slack-alerts
+    group_by: [alertname]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h

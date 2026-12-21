@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (git-ignored) and fill in:
+#   cp terraform.tfvars.example terraform.tfvars
+region             = "eu-central-1"
+cluster_name       = "eks-platform"
+kubernetes_version = "1.37"
+domain             = "projectomega.shop"
+
+# Your public IP: curl -s https://checkip.amazonaws.com
+admin_cidrs = ["203.0.113.10/32"]

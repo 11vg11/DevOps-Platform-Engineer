@@ -1,0 +1,49 @@
+# Smoke test after full re-apply, 2026-12-21T11:27:29Z
+
+$ kubectl get nodes -L eks.amazonaws.com/capacityType,node.kubernetes.io/instance-type
+NAME                                           STATUS   ROLES    AGE   VERSION               CAPACITYTYPE   INSTANCE-TYPE
+ip-10-0-27-184.eu-central-1.compute.internal   Ready    <none>   10m   v1.37.3-eks-609cc31   SPOT           t3.medium
+ip-10-0-32-186.eu-central-1.compute.internal   Ready    <none>   10m   v1.37.3-eks-609cc31   SPOT           t3.medium
+
+$ kubectl -n app get pods,ingress -o wide
+NAME                                   READY   STATUS    RESTARTS   AGE     IP           NODE                                           NOMINATED NODE   READINESS GATES
+pod/app-api-podinfo-5fcb4dcb56-nq7s7   1/1     Running   0          6s      10.0.0.201   ip-10-0-27-184.eu-central-1.compute.internal   <none>           <none>
+pod/app-api-podinfo-5fcb4dcb56-wf4ks   1/1     Running   0          7m35s   10.0.32.40   ip-10-0-32-186.eu-central-1.compute.internal   <none>           <none>
+
+NAME                                        CLASS   HOSTS                   ADDRESS                                                                PORTS   AGE
+ingress.networking.k8s.io/app-api-podinfo   alb     app.projectomega.shop   k8s-eksplatform-0693f8c2a3-1230697784.eu-central-1.elb.amazonaws.com   80      7m35s
+
+$ curl -sI http://app.projectomega.shop/
+HTTP/1.1 301 Moved Permanently
+Location: https://app.projectomega.shop:443/
+
+$ curl -s https://app.projectomega.shop/healthz
+{
+  "status": "OK"
+} HTTP 200
+
+$ openssl s_client ... | openssl x509 -noout -subject -issuer -enddate
+subject= /CN=projectomega.shop
+issuer= /C=US/O=Amazon/CN=Amazon RSA 2048 S23
+notAfter=Jul  7 11:07:23 2027 GMT
+
+$ aws route53 get-health-check-status
+ap-southeast-2	Success: HTTP Status Code 200, OK. Resolved IP: 63.183.240.141
+us-east-1	Failure: DNS resolution failed: the value returned by the DNS resolver does not resolve to an IPv4 address.
+us-west-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.187.113.53
+eu-west-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.187.113.53
+ap-southeast-2	Failure: DNS resolution failed: the value returned by the DNS resolver does not resolve to an IPv4 address.
+ap-northeast-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.187.113.53
+us-west-2	Success: HTTP Status Code 200, OK. Resolved IP: 63.187.113.53
+ap-southeast-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.183.240.141
+sa-east-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.183.240.141
+us-west-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.183.240.141
+us-west-2	Success: HTTP Status Code 200, OK. Resolved IP: 63.187.113.53
+eu-west-1	Failure: DNS resolution failed: Rcode NXDomain(3)
+ap-southeast-1	Failure: DNS resolution failed: the value returned by the DNS resolver does not resolve to an IPv4 address.
+ap-northeast-1	Success: HTTP Status Code 200, OK. Resolved IP: 63.183.240.141
+us-east-1	Failure: DNS resolution failed: the value returned by the DNS resolver does not resolve to an IPv4 address.
+sa-east-1	Failure: DNS resolution failed: the value returned by the DNS resolver does not resolve to an IPv4 address.
+
+Self-healing (pod deleted under traffic): 40/40 HTTP 200
+Spot interruption (node drained under traffic): 60/60 HTTP 200, max 2.2 s

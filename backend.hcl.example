@@ -1,0 +1,4 @@
+# Shared S3 backend settings for every Terraform root in this repo.
+# Copy to backend.hcl (git-ignored) and set the real bucket name, shown by
+# the bootstrap apply as the "state_bucket" output.
+bucket = "tfstate-eks-platform-<ACCOUNT_ID>"

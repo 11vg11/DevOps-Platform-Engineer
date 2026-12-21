@@ -1,0 +1,14 @@
+# Values for eks/aws-load-balancer-controller (templated by Terraform).
+clusterName: ${cluster_name}
+region: ${region}
+vpcId: ${vpc_id}
+
+replicaCount: 2 # the controller also runs a webhook: keep it up during a Spot interruption
+
+serviceAccount:
+  create: true
+  name: ${service_account} # must match the Pod Identity association
+
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { memory: 128Mi }

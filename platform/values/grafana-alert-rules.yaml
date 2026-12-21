@@ -1,0 +1,85 @@
+# Grafana alert rules for the app (task 4). Rendered by Terraform into a
+# ConfigMap labelled grafana_alert=1; Grafana's sidecar loads it.
+#
+# Both rules compare usage with the pod's LIMIT, not with the node:
+# a pod at 90% of its own limit is about to be throttled (CPU) or
+# OOM-killed (memory), whatever the node looks like.
+#
+# Each rule: A = PromQL (instant), C = threshold on A.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: app-api
+    folder: app-api
+    interval: 1m
+    rules:
+      - uid: app-high-cpu
+        title: High CPU usage
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                100 * sum by (pod) (rate(container_cpu_usage_seconds_total{namespace="${app_namespace}", container="podinfo"}[2m]))
+                  / sum by (pod) (kube_pod_container_resource_limits{namespace="${app_namespace}", container="podinfo", resource="cpu"})
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - ${cpu_threshold}
+        for: ${for_duration}
+        noDataState: OK # no pods = nothing to alert on (the health check covers "down")
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU: {{ $labels.pod }}"
+          description: >-
+            {{ $labels.pod }} uses {{ printf "%.0f" $values.A.Value }}% of its CPU limit
+            (threshold ${cpu_threshold}% for ${for_duration}). It is being throttled: latency will rise.
+
+      - uid: app-high-memory
+        title: High memory usage
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: |
+                100 * sum by (pod) (container_memory_working_set_bytes{namespace="${app_namespace}", container="podinfo"})
+                  / sum by (pod) (kube_pod_container_resource_limits{namespace="${app_namespace}", container="podinfo", resource="memory"})
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - ${memory_threshold}
+        for: ${for_duration}
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory: {{ $labels.pod }}"
+          description: >-
+            {{ $labels.pod }} uses {{ printf "%.0f" $values.A.Value }}% of its memory limit
+            (threshold ${memory_threshold}% for ${for_duration}). At 100% the pod is OOM-killed.

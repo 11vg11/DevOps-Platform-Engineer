@@ -1,0 +1,117 @@
+# Values for kube-prometheus-stack (templated by Terraform).
+# Prometheus + Grafana + kube-state-metrics + node-exporter.
+# Sized for 2 x t3.medium: short retention, small requests.
+
+# EKS runs the control plane for us: etcd, scheduler, controller-manager
+# and kube-proxy metrics are not reachable, so scraping them only makes
+# "target down" noise.
+kubeEtcd: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeProxy: { enabled: false }
+
+# Alerts go from Grafana straight to Slack (task 4), so no Alertmanager.
+alertmanager:
+  enabled: false
+
+# Built-in Prometheus rules stay as a reference in Grafana's rule list,
+# minus the ones about Alertmanager (it does not exist here).
+defaultRules:
+  rules:
+    alertmanager: false
+
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    # Pick up ServiceMonitors from every namespace and release
+    # (podinfo's lives in the app namespace, outside this Helm release).
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    # No EBS CSI driver in this cluster: data lives in an emptyDir and is
+    # lost when the pod moves. Fine for dev; see README "Limitations".
+    resources:
+      requests: { cpu: 200m, memory: 512Mi }
+      limits: { memory: 1Gi }
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 10m, memory: 24Mi }
+    limits: { memory: 64Mi }
+
+grafana:
+  admin:
+    existingSecret: ${admin_secret} # created by Terraform, password never in git
+    userKey: admin-user
+    passwordKey: admin-password
+
+  grafana.ini:
+    server:
+      root_url: https://${host}
+    auth.anonymous:
+      enabled: false
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+
+  # Loki next to the default Prometheus datasource.
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      url: ${loki_url}
+      jsonData:
+        maxLines: 1000
+
+  # Sidecars load provisioning from labelled objects, so other modules can
+  # add dashboards and alerts without touching this release:
+  #   grafana_dashboard=1 ConfigMap -> dashboard (podinfo overview)
+  #   grafana_alert=1 ConfigMap/Secret -> alert rules, Slack contact point
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+    alerts:
+      enabled: true
+      label: grafana_alert
+      labelValue: "1"
+      searchNamespace: ALL
+      # Watch (not init-only): picks up rule changes live and calls
+      # Grafana's provisioning reload API, no restart needed.
+      initAlerts: false
+    datasources:
+      alertmanager:
+        enabled: false # Alertmanager is disabled above; Grafana sends alerts itself
+
+  ingress:
+    enabled: true
+    ingressClassName: alb
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/group.name: eks-platform # same ALB as the app
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: ${certificate_arn}
+      alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      alb.ingress.kubernetes.io/healthcheck-path: /api/health
+    hosts:
+      - ${host}
+    path: /
+
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 384Mi }
