@@ -22,6 +22,10 @@ module "eks" {
   # The identity running Terraform gets cluster-admin through an EKS access entry
   enable_cluster_creator_admin_permissions = true
 
+  # Pods get AWS access through EKS Pod Identity (see platform/modules), so
+  # the IRSA OpenID Connect provider would be an unused IAM trust endpoint.
+  enable_irsa = false
+
   vpc_id     = var.vpc_id
   subnet_ids = var.subnet_ids
 

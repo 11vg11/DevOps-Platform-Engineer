@@ -158,7 +158,7 @@ module, chart and provider version is pinned.
 |---|---|---|
 | **`t3.medium` Spot**, with `t3a.medium` as a second type | Smallest size that fits the app plus the monitoring stack: 2 vCPU, 4 GiB, **17 pods per node** (VPC CNI limit). `t3.small` allows only 11 pods, too few. Two types give Spot two capacity pools | Spot nodes can be reclaimed with 2 min notice: covered by 2 replicas, a spread rule and a PodDisruptionBudget |
 | **EKS module v21, Kubernetes 1.37** | Current module and a version in standard support (extended support costs 6× more) | |
-| **Pod Identity** for the LB Controller and ExternalDNS | Newer and simpler than IRSA: no OIDC trust policy per role, one EKS add-on | Requires the `eks-pod-identity-agent` add-on |
+| **Pod Identity** for the LB Controller and ExternalDNS | Newer and simpler than IRSA: no OIDC trust policy per role, one EKS add-on. The IRSA OIDC provider is switched off (`enable_irsa = false`), so no unused IAM trust endpoint exists | Requires the `eks-pod-identity-agent` add-on |
 | **ExternalDNS** for app records | The ALB is created by the controller after Terraform has planned, so Terraform cannot know its address. ExternalDNS writes the record once the ALB exists and deletes it when the Ingress goes | One more controller, scoped to this zone only |
 | **One ALB for app and Grafana** (`group.name`) | One load balancer instead of two (~$18/month less) | Both share listeners; fine for one team |
 | **Hosted zone in bootstrap** | A recreated zone gets 4 new nameservers, and GoDaddy would need updating each time | |
