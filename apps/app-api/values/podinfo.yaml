@@ -25,5 +25,24 @@ ingress:
         - path: /
           pathType: Prefix
 
+# Spread the replicas over nodes. Found in testing: after a node drain both
+# pods landed on one node, so the next Spot interruption would take the app
+# down. ScheduleAnyway: with 1 node left the pod still starts (soft rule).
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: ${fullname}
+
+# A voluntary disruption (node drain, Spot rebalance, upgrade) may take at
+# most one pod at a time: one always keeps serving.
+podDisruptionBudget:
+  maxUnavailable: 1
+
+# Prometheus scrapes /metrics every 15 s (request rate, latency histogram).
+# Needs the ServiceMonitor CRD: apply the platform layer first.
 serviceMonitor:
-  enabled: false # turned on in the monitoring step (needs the Prometheus CRDs)
+  enabled: true
+  interval: 15s

@@ -20,6 +20,7 @@ resource "helm_release" "app" {
   values = [templatefile("${path.module}/../values/podinfo.yaml", {
     host            = local.fqdn
     certificate_arn = local.infra.certificate_arn
+    fullname        = "app-api-podinfo" # <release>-<chart>: the pods' app.kubernetes.io/name
   })]
 
   wait    = true # the release only succeeds when the pods are Ready

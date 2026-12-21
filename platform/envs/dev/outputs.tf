@@ -10,3 +10,14 @@ output "external_dns_role_arn" {
   description = "IAM role of ExternalDNS."
   value       = module.external_dns.iam_role_arn
 }
+
+output "grafana_url" {
+  description = "Grafana (user: admin)."
+  value       = module.monitoring.grafana_url
+}
+
+output "grafana_admin_password" {
+  description = "Grafana admin password: terraform output -raw grafana_admin_password"
+  value       = module.monitoring.grafana_admin_password
+  sensitive   = true
+}
