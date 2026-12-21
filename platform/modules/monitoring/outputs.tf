@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------
-# outputs.tf
+# outputs.tf: what this module gives back to its caller.
 # ------------------------------------------------------------------
 output "namespace" {
   description = "Namespace of the monitoring stack (the alerting module writes into it)."

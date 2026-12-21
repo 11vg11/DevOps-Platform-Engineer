@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------
-# variables.tf
+# variables.tf: inputs of layer 3. Everything else comes from layer 1 (data.tf).
 # ------------------------------------------------------------------
 variable "region" {
   description = "AWS region (same as layer 1)."

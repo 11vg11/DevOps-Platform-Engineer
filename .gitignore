@@ -7,6 +7,8 @@
 .terraform.tfstate.lock.info
 crash.log
 crash.*.log
+# Lock files belong to root configurations only; child modules inherit them
+**/modules/*/.terraform.lock.hcl
 # Saved plans can contain secrets too
 *.tfplan
 tfplan
@@ -29,6 +31,8 @@ kubeconfig*
 load-test/results/*.raw.*
 
 # ---------- Private / OS files ----------
+# Personal build notes, superseded by README.md
+docs/ROADMAP.md
 # The assignment PDF is the company's internal document
 *.pdf
 .DS_Store

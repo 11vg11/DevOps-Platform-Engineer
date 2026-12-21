@@ -1,0 +1,28 @@
+# Accepted Trivy findings. Each entry has a reason; nothing is ignored silently.
+# Review these when moving to production (see README, section 14).
+# Docs: https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml
+misconfigurations:
+  - id: AWS-0040
+    statement: >-
+      EKS API endpoint is public on purpose, so the cluster can be managed
+      without a VPN or bastion. It accepts only var.admin_cidrs (the admin's
+      IP); a validation rule refuses 0.0.0.0/0, and check AWS-0041 (public
+      access from any IP) passes. Nodes use the private endpoint.
+      Production: private endpoint only, reached through a VPN or SSM.
+
+  - id: AWS-0104
+    statement: >-
+      Node security group allows all OUTBOUND traffic (inbound stays closed).
+      Nodes in private subnets must reach ECR/ghcr.io for images and AWS APIs
+      through the NAT gateway. Production: VPC endpoints for AWS services and
+      an egress proxy or firewall with an allow-list.
+
+  - id: AWS-0132
+    paths:
+      - infra/bootstrap/state.tf
+    statement: >-
+      State bucket is encrypted with SSE-S3 (AWS-managed keys), versioned,
+      public access blocked and TLS-only. A customer-managed KMS key (~$1/month)
+      adds key-level access control and audit; planned for production.
+
+secrets: []

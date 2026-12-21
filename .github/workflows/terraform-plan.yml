@@ -1,0 +1,98 @@
+# terraform plan on every PR that touches infra, with NO AWS key in GitHub.
+#
+# GitHub signs a short-lived token for this run; AWS exchanges it for
+# 1-hour credentials of a READ-ONLY role (infra/bootstrap/github-oidc.tf).
+# The role can read, never change: plans run with -lock=false because it
+# cannot even write a lock file.
+#
+# Only bootstrap and infra are planned. Platform and app plans need a
+# running cluster and their states hold secrets the role may not read.
+#
+# Repository secrets (Settings -> Secrets and variables -> Actions):
+#   AWS_PLAN_ROLE_ARN  terraform -chdir=infra/bootstrap output -raw github_plan_role_arn
+#   TF_STATE_BUCKET    terraform -chdir=infra/bootstrap output -raw state_bucket
+#   ADMIN_CIDRS        e.g. ["203.0.113.7/32"]  (same as infra/envs/dev/terraform.tfvars)
+#   BUDGET_EMAIL       the budget alert email   (same as infra/bootstrap/terraform.tfvars)
+name: terraform-plan
+
+on:
+  pull_request:
+    paths: ["infra/**", ".github/workflows/terraform-plan.yml"]
+  push:
+    branches: [main]
+    paths: ["infra/**", ".github/workflows/terraform-plan.yml"]
+
+permissions: {}
+
+concurrency:
+  group: terraform-plan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan (${{ matrix.root }})
+    runs-on: ubuntu-latest
+    # Pull requests from forks get no secrets and no OIDC token: skip them.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      id-token: write # allow this job to request the GitHub OIDC token
+    strategy:
+      fail-fast: false
+      matrix:
+        root: [infra/bootstrap, infra/envs/dev]
+    defaults:
+      run:
+        working-directory: ${{ matrix.root }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false # plain exit codes for -detailed-exitcode
+
+      # Token -> AWS STS -> temporary credentials for the read-only role.
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+          role-session-name: gh-plan-${{ github.run_id }} # shows in CloudTrail: which run did what
+          aws-region: eu-central-1
+          mask-aws-account-id: true # print *** instead of the account ID
+
+      - name: Init (remote state, read only)
+        env:
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+        run: terraform init -input=false -backend-config="bucket=${TF_STATE_BUCKET}"
+
+      - name: Plan
+        env:
+          TF_VAR_admin_cidrs: ${{ secrets.ADMIN_CIDRS }}
+          TF_VAR_budget_email: ${{ secrets.BUDGET_EMAIL }}
+          ROOT: ${{ matrix.root }}
+        run: |
+          set +e
+          # The full plan stays on the runner: logs of a public repo are public,
+          # and a plan prints values (IP ranges, ARNs). Only addresses are shown.
+          terraform plan -lock=false -input=false -no-color -detailed-exitcode -out=tfplan > plan.txt 2>&1
+          code=$?
+          set -e
+
+          {
+            echo "### terraform plan: \`$ROOT\`"
+            case $code in
+              0) echo "No changes: the code matches what is deployed." ;;
+              2) echo '```'
+                 grep -E '^  # .* (will be|must be)|^Plan:' plan.txt || true
+                 echo '```' ;;
+              *) echo "**Plan failed.** Error summary:"
+                 echo '```'
+                 grep -E '^(│ )?Error:' plan.txt | head -10 || true
+                 echo '```' ;;
+            esac
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+          # 0 = no changes, 2 = changes (both fine for a plan), 1 = error
+          [ "$code" -ne 1 ]

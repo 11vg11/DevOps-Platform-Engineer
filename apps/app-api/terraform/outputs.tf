@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------
-# outputs.tf
+# outputs.tf: layer 3 results (app URL, health check ID).
 # ------------------------------------------------------------------
 output "app_url" {
   description = "Public URL of the app."
